@@ -73,7 +73,7 @@ connection first, the take is dropped with a non-fatal `error` and the agent is 
 |--------------------|--------|
 | `hello`            | `version`, `platform`, `hotkey_backend` (`evdev`/`win32-ll-hook`/`none`), `inject_backend` (`uinput`/`sendinput`/`none`), `readback_backend` (`atspi`/`uia`/`none`) |
 | `configured`       | `warnings[]` |
-| `ptt.down` / `ptt.up` | `source` |
+| `ptt.down` / `ptt.up` | `source` (`ptt.down` only) |
 | `level`            | `db` (mic RMS dBFS, ~10 Hz while recording) |
 | `partial`          | `text` (display only, never injected) |
 | `final`            | `result` (the server's DictationResult: `text`, `raw_text`, `words[]`, `edits[]`, `replacements[]`, `low_confidence[]`, `dictation_id`), `injected` |

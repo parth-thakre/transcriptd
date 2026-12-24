@@ -87,14 +87,15 @@ extra_protected = []              # More words the guard must never delete/repla
 # terminal_punctuation = true
 
 [vocab]
-phonetic_threshold = 0.86         # Minimum phonetic similarity for a suggestion.
-max_conf_for_replacement = 0.85   # Only replace words with confidence at or below this.
+strong_threshold = 0.88           # Replace a sound-alike this close even when the model was sure (not common words).
+phonetic_threshold = 0.86         # Replace one this close when the model was unsure:
+max_conf_for_replacement = 0.85   #   its lowest word confidence is at or below this.
 prompt_terms_max = 60             # Maximum vocabulary terms in an engine prompt.
 
 [llm]
-# base_url = "http://localhost:8080/v1" # OpenAI-compatible summary endpoint.
+# base_url = "http://localhost:8080/v1" # OpenAI-compatible endpoint: cleanup pass and meeting summaries.
 # api_key = "..."               # Endpoint key, if required.
-# model = "your-model"           # Summary model; no summaries without configuration.
+# model = "your-model"           # No LLM cleanup or summaries without base_url and model.
 # api_key_file = "~/.config/transcriptd/llm.key"  # instead of api_key: read at each call
 
 # A bigger model for long rambles (cleanup.llm_long_words and up), where a small one drops
