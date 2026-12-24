@@ -38,8 +38,6 @@ class Dictation(
     private var uploading = false
     private var socketDead = false
 
-    val seconds: Float get() = synchronized(this) { pcm.size() / 32000f }
-
     fun open() {
         // A server address the app won't use (ServerUrl): the upload refuses it too, and says why.
         val req = try { Api.dictateRequest(prefs) } catch (e: Exception) { report.put("socket_error", e.message); socketFailed(); return }

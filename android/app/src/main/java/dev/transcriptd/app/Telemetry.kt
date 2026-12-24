@@ -36,7 +36,6 @@ class Report(context: Context, prefs: Prefs) {
 
     fun mark(name: String) = synchronized(this) { if (!marks.has(name)) marks.put(name, SystemClock.uptimeMillis() - t0) }
     fun put(key: String, value: Any?) = synchronized(this) { data.put(key, value ?: JSONObject.NULL) }
-    fun has(key: String) = synchronized(this) { data.has(key) }
     fun json(): JSONObject = synchronized(this) { JSONObject(data.toString()) }
 
     /** Sends it once; later calls do nothing. */

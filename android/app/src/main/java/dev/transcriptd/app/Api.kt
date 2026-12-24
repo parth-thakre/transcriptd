@@ -49,10 +49,8 @@ object Api {
         throw IOException("Server answered ${r.code}")
     }
 
-    fun health(p: Prefs): JSONObject = get(p, "v1/health")
-
-    private fun get(p: Prefs, path: String): JSONObject {
-        val req = Request.Builder().url(base(p).newBuilder().addPathSegments(path).build())
+    fun health(p: Prefs): JSONObject {
+        val req = Request.Builder().url(base(p).newBuilder().addPathSegments("v1/health").build())
             .auth(p).build()
         http.newCall(req).execute().use { r ->
             if (r.code == 401) throw IOException(if (p.token.isEmpty()) "this phone isn't trusted (paste a pairing link)" else "the token was refused")
