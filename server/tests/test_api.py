@@ -32,8 +32,8 @@ def test_transcribe_file_and_vocab_and_correction_loop(client):
     # a second correction for a known term learns silently
     r = client.post("/v1/corrections", json={"heard": "Cube or Netties", "meant": "kubernetes"})
     assert r.json()["suggest"] is False and r.json()["reason"] == "learned heard_as" and r.json()["learned"]
-    terms = client.get("/v1/vocab").json()
-    assert sorted(terms[0]["heard_as"]) == ["cooper netties", "cube or netties"]
+    [term] = client.get("/v1/vocab").json()  # into the one term, under its own spelling
+    assert term["term"] == "Kubernetes" and term["heard_as"] == ["cooper netties", "cube or netties"]
 
     # suppression
     client.post("/v1/vocab/suppress", json={"word": "foo"})

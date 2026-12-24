@@ -96,6 +96,15 @@ def test_llm_cleanup_is_guarded(pipeline):
     assert "llm" in r.timings_ms
 
 
+def test_llm_cleanup_never_changes_a_decimal_or_a_sign(pipeline):
+    p, _, _ = pipeline
+    _llm_on(p)
+    p.rewriter = lambda t, lists=True: "Take 15 units at 5 degrees."
+    r = finish(p, "take 1.5 units at -5 degrees")
+    assert r.text == "Take 1.5 units at -5 degrees."
+    assert sorted(e.raw for e in r.edits if not e.accepted) == ["-5", "1.5"]
+
+
 def test_a_long_ramble_goes_to_the_bigger_model_and_falls_back(pipeline, monkeypatch, tmp_path):
     p, _, _ = pipeline
     p.settings.llm.base_url, p.settings.llm.model = "http://small", "small"

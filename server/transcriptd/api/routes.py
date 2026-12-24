@@ -396,7 +396,7 @@ class CorrectionIn(BaseModel):
 AUTO_LEARN_AFTER = 2  # distinct takes in which the same word was corrected to before it becomes vocabulary
 
 
-@router.post("/corrections")
+@router.post("/corrections", operation_id="add_correction_v1_corrections_post")  # the published id
 def record_correction(request: Request, body: CorrectionIn) -> dict:
     """Record that the user changed `heard` to `meant`.
 

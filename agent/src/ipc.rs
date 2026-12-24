@@ -244,6 +244,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cli_commands_keep_their_wire_format() {
+        for (cmd, line) in [
+            (RemoteCommand::PttToggle, r#"{"type":"ptt.toggle"}"#),
+            (RemoteCommand::Inject { text: "say \"hi\"\nनमस्ते".into() }, r#"{"type":"inject","text":"say \"hi\"\nनमस्ते"}"#),
+            (RemoteCommand::MeetingStart { meeting_id: None, title: Some("standup".into()) }, r#"{"type":"meeting.start","meeting_id":null,"title":"standup"}"#),
+            (RemoteCommand::MeetingStop, r#"{"type":"meeting.stop"}"#),
+        ] {
+            assert_eq!(serde_json::to_string(&cmd).unwrap(), line);
+        }
+    }
+
+    #[test]
     fn socket_accepts_only_cli_commands() {
         for line in [
             r#"{"type":"ptt.toggle"}"#,

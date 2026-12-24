@@ -73,7 +73,9 @@ class HfEngine:
         for c in chunks:
             s, e = c.get("timestamp") or (0, 0)
             s_ms, e_ms = int((s or 0) * 1000), int((e or s or 0) * 1000)
-            words += spread((c.get("text") or "").split(), s_ms, e_ms - s_ms)
+            parts = (c.get("text") or "").split()
+            # Several words need a span to share: the end can be missing, equal or before the start.
+            words += spread(parts, s_ms, e_ms - s_ms if len(parts) == 1 else max(e_ms - s_ms, 1))
         if not words:
             words = spread((out.get("text") or "").split(), 0, 0)
         return Transcript(words=words, language=lang, scored=False, engine=self.name, model=self.model_name,

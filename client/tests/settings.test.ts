@@ -17,6 +17,9 @@ describe('settings', () => {
       mic_device: 'mic', loopback_device: 'speakers', partials: true,
     })
   })
+  test('live partials are off by default', () => {
+    expect(toAgentConfig(defaultSettings).partials).toBe(false)
+  })
   test('rejects non-HTTP servers and invalid settings', () => {
     expect(() => validateSettings({ ...defaultSettings, serverUrl: 'file:///etc/passwd' })).toThrow()
     expect(() => validateSettings({ ...defaultSettings, serverUrl: 'http://user:pass@localhost' })).toThrow()

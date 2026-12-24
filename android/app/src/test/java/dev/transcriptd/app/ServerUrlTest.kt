@@ -36,6 +36,9 @@ class ServerUrlTest {
         assertNotNull(p)
         assertTrue(p!!.contains("https://transcribe.example.com:7411"))
         assertNotNull(ServerUrl.problem("transcribe.example.com"))
+        // A MagicDNS name is told to use https:// on the port it had.
+        assertTrue(ServerUrl.problem("http://desktop.tail1234.ts.net:7411")!!.contains("https://desktop.tail1234.ts.net:7411"))
+        assertNull(ServerUrl.problem("https://desktop.tail1234.ts.net"))
     }
 
     @Test fun garbageIsAProblem() {

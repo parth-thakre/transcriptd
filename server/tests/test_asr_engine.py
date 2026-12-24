@@ -1,4 +1,4 @@
-"""GgmlEngine error handling and model-file resolution, without loading a model."""
+"""Engine edge cases and model-file resolution, without loading a model."""
 
 import threading
 from types import SimpleNamespace
@@ -6,8 +6,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from transcriptd import cli
 from transcriptd.asr import ggml
 from transcriptd.asr.base import TranscribeRequest
+from transcriptd.asr.hf import HfEngine
 from transcriptd.asr.registry import resolve_ggml_model
 
 
@@ -76,3 +78,29 @@ def test_quant_f16_never_picks_bf16(tmp_path):
     assert pick("F16") == "Qwen3-ASR-1.7B-F16.gguf"
     assert pick("BF16") == "Qwen3-ASR-1.7B-BF16.gguf"
     assert pick("Q8_0") == "Qwen3-ASR-1.7B-Q8_0.gguf"
+
+
+def test_models_list_never_counts_bf16_as_f16(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("TRANSCRIPTD_MODELS_DIR", str(tmp_path))
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('[profiles.english]\nmodel = "handy-computer/x-gguf"\nquant = "F16"\n')
+    (tmp_path / "x").mkdir()
+    (tmp_path / "x/x-BF16.gguf").touch()
+    assert cli.main(["--config", str(cfg), "models", "list"]) == 0
+    assert capsys.readouterr().out.split()[-1] == "missing"
+    (tmp_path / "x/x-F16.gguf").touch()
+    cli.main(["--config", str(cfg), "models", "list"])
+    assert capsys.readouterr().out.split()[-1] == "present"
+
+
+@pytest.mark.parametrize("text, timestamp, times", [
+    ("not today", (1.0, 2.0), [(1000, 1500), (1500, 2000)]),
+    ("not today", (1.0, None), [(1000, 1000), (1000, 1001)]),  # no end
+    ("not today", (1.0, 0.5), [(1000, 1000), (1000, 1001)]),  # an end before the start
+    ("not", (1.0, 1.0), [(1000, 1000)]),
+])
+def test_hf_words_never_run_backwards(text, timestamp, times):
+    e = object.__new__(HfEngine)
+    e.language, e.model_name, e._mc = "en", "fake", None
+    e._pipe = lambda *a, **k: {"text": text, "chunks": [{"text": text, "timestamp": timestamp}]}
+    assert [(w.start_ms, w.end_ms) for w in e.transcribe(_req()).words] == times

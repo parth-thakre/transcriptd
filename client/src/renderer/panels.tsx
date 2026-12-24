@@ -129,7 +129,7 @@ export function SettingsPanel() {
   const connectionHealth = settings && health?.serverUrl === settings.serverUrl.trim() && health.token === settings.token ? health.value : null;
   const busy = pending !== null;
   const profiles = Object.keys(connectionHealth?.profiles ?? {});
-  const models = connectionHealth ? Object.keys(connectionHealth.loaded).join(', ') : '';
+  const models = connectionHealth ? Object.keys(connectionHealth.loaded ?? {}).join(', ') : '';
 
   return (
     <section className="page page-scroll" aria-labelledby="settings-title">
