@@ -22,7 +22,7 @@ def resolve_ggml_model(model: str, quant: str, models_dir: Path) -> Path:
         raise FileNotFoundError(f"model {model!r} is neither a .gguf path nor an HF repo id")
     slug = model.split("/")[-1].removesuffix("-gguf")
     local = models_dir / slug
-    hits = _quant_files(local, quant)
+    hits = quant_files(local, quant)
     if hits:
         return hits[0]
     from huggingface_hub import snapshot_download
@@ -31,13 +31,13 @@ def resolve_ggml_model(model: str, quant: str, models_dir: Path) -> Path:
     # The quant is a whole name part: "F16" must not pull in (or pick) "BF16".
     snapshot_download(model, allow_patterns=[f"*[-_.]{quant}.gguf", f"*[-_.]{quant}[-_.]*.gguf", "*.json"],
                       local_dir=local)
-    hits = _quant_files(local, quant)
+    hits = quant_files(local, quant)
     if not hits:
         raise FileNotFoundError(f"no *{quant}*.gguf in {model}")
     return hits[0]
 
 
-def _quant_files(local: Path, quant: str) -> list[Path]:
+def quant_files(local: Path, quant: str) -> list[Path]:
     """The .gguf files in `local` whose name has `quant` as a whole part, between - _ . or the ends."""
     if not local.exists():
         return []

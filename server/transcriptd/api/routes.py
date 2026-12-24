@@ -10,6 +10,7 @@ from typing import Annotated
 
 import numpy as np
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import update as sa_update
@@ -22,7 +23,7 @@ from ..db import ClientReport, Correction, Dictation, DictationEdit, SuppressedS
 from ..guard import PROTECTED
 from ..text import normalize_key
 from ..vocab.matcher import COMMON_WORDS
-from .deps import TICKET_TTL_S, require_token, tickets
+from .deps import TICKET_TTL_S, require_token
 
 router = APIRouter(prefix="/v1", dependencies=[Depends(require_token)])
 
@@ -50,7 +51,7 @@ def health(request: Request):
 def ws_ticket(request: Request):
     """A single-use ticket for one WebSocket (`?ticket=`), good for TICKET_TTL_S seconds, so a
     browser, which can't set headers on a WebSocket, doesn't put the token in the URL."""
-    return {"ticket": tickets(request.app).issue(), "expires_in": int(TICKET_TTL_S)}
+    return {"ticket": request.app.state.ws_tickets.issue(), "expires_in": int(TICKET_TTL_S)}
 
 
 # -- one-shot transcription -------------------------------------------------------------
@@ -182,7 +183,7 @@ def list_dictations(request: Request, limit: int = Query(50, le=500), q: str | N
     with request.app.state.db.session() as s:
         stmt = select(Dictation).order_by(Dictation.created_at.desc()).limit(limit)
         if q:
-            stmt = select(Dictation).where(Dictation.text.contains(q)).order_by(Dictation.created_at.desc()).limit(limit)
+            stmt = stmt.where(Dictation.text.contains(q))
         rows = s.exec(stmt).all()
         return [
             {"id": d.id, "created_at": d.created_at.isoformat(), "profile": d.profile, "language": d.language,
@@ -346,8 +347,6 @@ def export_vocab(request: Request):
         if t.heard_as:
             line += " | " + ", ".join(t.heard_as)
         lines.append(line)
-    from fastapi.responses import PlainTextResponse
-
     return PlainTextResponse("\n".join(lines) + "\n")
 
 
@@ -398,10 +397,6 @@ AUTO_LEARN_AFTER = 2  # distinct takes in which the same word was corrected to b
 
 
 @router.post("/corrections")
-def add_correction(request: Request, body: CorrectionIn):
-    return record_correction(request, body)
-
-
 def record_correction(request: Request, body: CorrectionIn) -> dict:
     """Record that the user changed `heard` to `meant`.
 
@@ -442,7 +437,7 @@ def record_correction(request: Request, body: CorrectionIn) -> dict:
             out = {"suggest": False, "reason": "common word"}
         elif known is not None:
             # Into the term as it is now, matched by id and key; never recreated.
-            if st.db.add_heard_as(known, meant_k, heard_k, s):
+            if st.db.add_heard_as(s, known, meant_k, heard_k):
                 out = {"suggest": False, "reason": "learned heard_as", "term": body.meant, "heard_as": body.heard,
                        "learned": True}
             else:

@@ -439,7 +439,7 @@ def _replace_ok(raw_words: list[Token], i1: int, i2: int, c: list[Token], policy
         return False, "protected word changed"
     if _vocab_ok(rk, ck, policy, raw_words, i1):
         return True, "vocab"
-    if _number_ok(rk, ck, surfaces) or _time_ok(rk, ck, surfaces) or _numbers_ok(rk, ck, surfaces):
+    if _number_ok(rk, ck) or _time_ok(rk, ck, surfaces) or _numbers_ok(rk, ck):
         return True, "number"
     # A replace can hide a filler deletion plus an unrelated change; only accept if what
     # remains after removing fillers matches exactly (or is the same number in digits:
@@ -451,7 +451,7 @@ def _replace_ok(raw_words: list[Token], i1: int, i2: int, c: list[Token], policy
     if policy.allow_filler_deletion and r_nf == ck:
         return True, "filler"
     if policy.allow_filler_deletion and r_nf != rk and r_nf and (
-            _number_ok(r_nf, ck, surfaces) or _time_ok(r_nf, ck, surfaces)):
+            _number_ok(r_nf, ck) or _time_ok(r_nf, ck, surfaces)):
         return True, "number"
     if policy.allow_filler_deletion and r_nf != rk and r_nf and _written_out_ok(r_nf, ck, prev):
         return True, "grammar"
@@ -478,10 +478,10 @@ def _split_replace(raw_words: list[Token], i1: int, i2: int, c: list[Token], lay
     return None
 
 
-def _numbers_ok(rk: list[str], ck: list[str], surfaces: list[str]) -> bool:
+def _numbers_ok(rk: list[str], ck: list[str]) -> bool:
     """Spoken numbers in a row, each written as digits: "one, two, three" -> "1, 2, 3"."""
     return len(rk) == len(ck) > 1 and all(
-        a == b or _number_ok([a], [b], [s]) for a, b, s in zip(rk, ck, surfaces)) and rk != ck
+        a == b or _number_ok([a], [b]) for a, b in zip(rk, ck)) and rk != ck
 
 
 _SENTENCE_END = (".", "?", "!", "।")
@@ -893,15 +893,14 @@ def _is_number(k: str) -> bool:
         or _compound(k) is not None
 
 
-def _vocab_ok(rk: list[str], ck: list[str], policy: GuardPolicy, raw_words: list[Token] | None = None,
-              i1: int = 0) -> bool:
+def _vocab_ok(rk: list[str], ck: list[str], policy: GuardPolicy, raw_words: list[Token], i1: int) -> bool:
     """A vocab replacement, whole, or the changed part of one ("1970" -> "9070" inside the rule
     "1970 XT" -> "9070 XT"), with the rest of the rule's words around it in what was said."""
     if not policy.vocab_replacements:
         return False
     if (" ".join(rk), " ".join(ck)) in policy.vocab_replacements:
         return True
-    if raw_words is None or len(rk) != len(ck):
+    if len(rk) != len(ck):
         return False
     keys = [w.key for w in raw_words]
     for heard, meant in policy.vocab_replacements:
@@ -991,7 +990,7 @@ def _compound(k: str) -> int | None:
 _CURRENCY = {"dollar": "$", "dollars": "$", "rupee": "₹", "rupees": "₹", "euro": "€", "euros": "€", "bucks": "$"}
 
 
-def _number_ok(rk: list[str], ck: list[str], surfaces: list[str]) -> bool:
+def _number_ok(rk: list[str], ck: list[str]) -> bool:
     """Spoken number -> digits: 'twenty five' -> '25', 'five percent' -> '5%',
     'three hundred dollars' -> '$300', 'two thousand rupees' -> '₹2000'. The key keeps the
     sign, decimal point, percent and currency symbol (text.number_key), so all of those
@@ -1071,7 +1070,7 @@ def _time_ok(rk: list[str], ck: list[str], surfaces: list[str]) -> bool:
 def _same_after_fold(rk: list[str], ck: list[str]) -> bool:
     """Accept differences that are only hyphenation or apostrophe placement. Keys only keep a
     "-" in a number (a sign or a range: text.number_key), and that one is never free."""
-    fold = lambda ks: "".join(ks).replace("'", "")  # noqa: E731
+    fold = lambda ks: "".join(ks).replace("'", "")
     return fold(rk) == fold(ck) and _digit_runs(rk) == _digit_runs(ck)
 
 

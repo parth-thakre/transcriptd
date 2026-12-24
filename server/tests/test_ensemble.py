@@ -2,6 +2,7 @@
 
 import threading
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -21,7 +22,7 @@ class Fake:
 
     def __init__(self, text, *, conf=1.0, scored=False, quality=0, fail=False, model="fake", window_ms=None):
         self.text, self.conf, self.scored, self.fail = text, conf, scored, fail
-        self.word_time_quality = quality
+        self.caps = SimpleNamespace(max_timestamp_kind="word" if quality else None)
         self.model_name = model
         self.window_ms = window_ms
         self.calls = 0
@@ -31,21 +32,18 @@ class Fake:
         if self.fail:
             raise RuntimeError("model fell over")
         conf = self.conf if isinstance(self.conf, list) else [self.conf] * len(self.text.split())
-        base = 1000 if self.word_time_quality else 0
+        base = 1000 if self.caps.max_timestamp_kind else 0
         words = [Word(t, base + i * 300, base + i * 300 + 250, c) for i, (t, c) in enumerate(zip(self.text.split(), conf))]
         return Transcript(words=words, language="en", scored=self.scored, engine="fake", model=self.model_name,
                           timings_ms={"wall": 1.0})
-
-    def supports_streaming(self):
-        return False
 
     def close(self):
         pass
 
 
-def _run(*texts, **kw):
+def _run(*texts):
     members = [(f"m{i}", t if isinstance(t, Fake) else Fake(t)) for i, t in enumerate(texts)]
-    return EnsembleEngine(members, **kw).transcribe(TranscribeRequest(pcm=np.zeros(16000, np.float32), language="en"))
+    return EnsembleEngine(members).transcribe(TranscribeRequest(pcm=np.zeros(16000, np.float32), language="en"))
 
 
 def test_spoken_keys():
@@ -185,11 +183,6 @@ def test_times_come_from_a_member_with_real_times():
     s = [(w.start_ms, w.end_ms) for w in t.words]
     assert s[0] == (1000, 1250) and s[2] == (1300, 1550)
     assert 1250 <= s[1][0] <= s[1][1] <= 1300
-
-
-def test_concurrent_members_give_the_same_text():
-    texts = ("the parcel arrives on thursday", "the parcel arrived on thursday", "the parcel arrived on thursday")
-    assert _run(*texts, concurrent=True).text == _run(*texts).text
 
 
 def test_window_is_the_smallest_member_window_and_long_form():

@@ -62,13 +62,6 @@ class TicketStore:
         return exp is not None and exp > time.monotonic()
 
 
-def tickets(app) -> TicketStore:
-    store = getattr(app.state, "ws_tickets", None)
-    if store is None:
-        store = app.state.ws_tickets = TicketStore()
-    return store
-
-
 def _ok(request_or_ws, presented: str | None) -> bool:
     expected = request_or_ws.app.state.settings.token
     return bool(presented) and secrets.compare_digest(presented, expected)
@@ -164,12 +157,8 @@ async def ws_reject(ws: WebSocket) -> int | None:
     tailnet identity) or 1008 (identity only, from another site's page or to an unknown host)."""
     auth = ws.headers.get("authorization", "")
     presented = auth[7:] if auth.lower().startswith("bearer ") else ws.query_params.get("token")
-    if _ok(ws, presented) or tickets(ws.app).redeem(ws.query_params.get("ticket")):
+    if _ok(ws, presented) or ws.app.state.ws_tickets.redeem(ws.query_params.get("ticket")):
         return None
     if await _tailnet_ok(ws):
         return None if _identity_ok(ws, ws.url.scheme) else WS_POLICY_VIOLATION
     return WS_UNAUTHORIZED
-
-
-def state(request: Request):
-    return request.app.state

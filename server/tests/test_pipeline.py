@@ -18,9 +18,6 @@ class FakeEngine:
     def transcribe(self, req):
         return Transcript(words=list(self._words), language="en", scored=self._scored, engine="fake", model="fake")
 
-    def supports_streaming(self):
-        return False
-
     def close(self):
         pass
 
@@ -120,16 +117,16 @@ def test_llm_cleanup_is_guarded(pipeline):
     p.settings.llm.model = "fake"
     _install(reg, FakeEngine(_w("we will not ship twenty five units before friday")))
     # A helpful reformat is kept...
-    p.rewriter = lambda t: "We will not ship 25 units before Friday."
+    p.rewriter = lambda t, lists=True: "We will not ship 25 units before Friday."
     r = p.process(np.zeros(16000, dtype=np.float32))
     assert r.text == "We will not ship 25 units before Friday."
     # ...a meaning change is reverted, even from a "cleanup" model.
-    p.rewriter = lambda t: "We will ship twenty five units after Friday."
+    p.rewriter = lambda t, lists=True: "We will ship twenty five units after Friday."
     r = p.process(np.zeros(16000, dtype=np.float32))
     assert r.text == "We will not ship twenty five units before Friday."
     assert [e.reason for e in r.edits if not e.accepted] == ["protected word deleted", "protected word changed"]
     # LLM failure never blocks the dictation.
-    def boom(_):
+    def boom(_, lists):
         raise RuntimeError("down")
     p.rewriter = boom
     r = p.process(np.zeros(16000, dtype=np.float32))
@@ -206,13 +203,13 @@ def test_llm_ramble_cuts_are_on_by_default_and_checked(pipeline):
     p.settings.llm.base_url = "http://fake"
     p.settings.llm.model = "fake"
     _install(reg, FakeEngine(_w("okay so I was gonna, I want you to not deploy before friday")))
-    p.rewriter = lambda t: "I want you to deploy on Friday."
+    p.rewriter = lambda t, lists=True: "I want you to deploy on Friday."
     r = p.process(np.zeros(16000, dtype=np.float32))
     # The tic and the false start go; "not" and "before" come back.
     assert r.text == "I want you to not deploy before Friday."
     assert [e.reason for e in r.edits if e.accepted] == ["verbal tic + false start"]
     p.settings.cleanup.cuts = False
-    p.rewriter = lambda t: "I want you to not deploy before Friday."
+    p.rewriter = lambda t, lists=True: "I want you to not deploy before Friday."
     assert p.process(np.zeros(16000, dtype=np.float32)).text.startswith("okay so I was gonna, I want")
 
 
@@ -275,7 +272,7 @@ def test_note_style_and_restyle_reuse_raw_words_without_the_llm(pipeline):
     p.settings.llm.base_url = "http://fake"
     p.settings.llm.model = "fake"
     calls = []
-    p.rewriter = lambda t: calls.append(t) or t
+    p.rewriter = lambda t, lists=True: calls.append(t) or t
     _install(reg, FakeEngine(_w("um I need to buy milk, eggs and bread, and then call the dentist")))
     r = p.process(np.zeros(16000, dtype=np.float32), use_llm=False)
     assert r.style == "auto" and r.text == "I need to buy milk, eggs and bread, and then call the dentist" and not calls
@@ -292,13 +289,13 @@ def test_llm_punctuates_plain_text_then_the_style_lays_it_out(pipeline):
     p.settings.llm.base_url = "http://fake"
     p.settings.llm.model = "fake"
     seen = []
-    p.rewriter = lambda t: seen.append(t) or "I need to buy milk, eggs and bread, and then call the dentist."
+    p.rewriter = lambda t, lists=True: seen.append(t) or "I need to buy milk, eggs and bread, and then call the dentist."
     _install(reg, FakeEngine(_w("um I need to buy milk eggs and bread and then call the dentist")))
     r = p.process(np.zeros(16000, dtype=np.float32), style="note")
     assert seen == ["I need to buy milk eggs and bread and then call the dentist."]  # no bullets for the LLM
     assert r.text == "I need to buy:\n• milk\n• eggs\n• bread\n\nAnd then call the dentist."
     # Paragraph breaks the LLM adds don't fight the layout.
-    p.rewriter = lambda t: "I need to buy milk, eggs and bread,\n\nand then call the dentist."
+    p.rewriter = lambda t, lists=True: "I need to buy milk, eggs and bread,\n\nand then call the dentist."
     assert p.process(np.zeros(16000, dtype=np.float32), style="note").text == r.text
 
 
@@ -308,7 +305,7 @@ def test_a_note_keeps_the_list_the_llm_made(pipeline):
     p.settings.llm.base_url = "http://fake"
     p.settings.llm.model = "fake"
     _install(reg, FakeEngine(_w("things I need from the store eggs milk and bread")))
-    p.rewriter = lambda t: "Things I need from the store:\n- eggs\n- milk\n- bread"
+    p.rewriter = lambda t, lists=True: "Things I need from the store:\n- eggs\n- milk\n- bread"
     r = p.process(np.zeros(16000, dtype=np.float32), style="note")
     assert r.text == "Things I need from the store:\n- eggs\n- milk\n- bread"
 

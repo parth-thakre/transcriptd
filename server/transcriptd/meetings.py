@@ -14,15 +14,13 @@ from sqlalchemy import delete, update
 from sqlmodel import select
 
 from . import diarize, llm
-from .audio import SAMPLE_RATE, resample
+from .audio import resample
 from .db import Meeting, MeetingSegment
 from .pipeline import Pipeline
 from .segmenter import StreamSegmenter
 from .vad import SileroVAD, ensure_model
 
 log = logging.getLogger(__name__)
-
-CHANNELS = ("me", "them")
 
 
 class MeetingGone(LookupError):
@@ -36,19 +34,15 @@ def load_stereo(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
     return me, them
 
 
-def transcribe_channel(pipeline: Pipeline, vad: SileroVAD, pcm: np.ndarray, channel: str, profile: str | None,
-                       on_segment=None) -> list[dict]:
+def transcribe_channel(pipeline: Pipeline, vad: SileroVAD, pcm: np.ndarray, channel: str, profile: str | None) -> list[dict]:
     seg = StreamSegmenter(vad)
     out = []
     for s in seg.feed(pcm) + seg.flush():
         r = pipeline.process(s.pcm, profile=profile)
         if not r.text.strip():
             continue
-        d = {"channel": channel, "start_ms": s.start_ms, "end_ms": s.end_ms, "text": r.text, "raw_text": r.raw_text,
-             "words": [w.to_dict() for w in r.words], "language": r.language}
-        out.append(d)
-        if on_segment:
-            on_segment(d)
+        out.append({"channel": channel, "start_ms": s.start_ms, "end_ms": s.end_ms, "text": r.text,
+                    "words": [w.to_dict() for w in r.words]})
     return out
 
 
@@ -58,7 +52,7 @@ def process_meeting(pipeline: Pipeline, db, settings, meeting_id: int) -> None:
         m = s.get(Meeting, meeting_id)
         if not m or not m.audio_path:
             raise ValueError(f"meeting {meeting_id} has no audio")
-        audio_path, profile, title = m.audio_path, m.profile or None, m.title
+        audio_path, profile = m.audio_path, m.profile or None
         m.status = "processing"
         s.add(m)
         s.commit()

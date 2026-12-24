@@ -440,7 +440,9 @@ def test_a_deleted_vocab_terms_id_is_never_given_to_the_next_term(client):
     assert client.delete(f"/v1/vocab/{old}").status_code == 204
     new = client.post("/v1/vocab", json={"term": "Postgres"}).json()["id"]
     assert new > old
-    assert not client.app.state.db.add_heard_as(old, "kubernetes", "cooper netties")
+    db = client.app.state.db
+    with db.write_session() as s:
+        assert not db.add_heard_as(s, old, "kubernetes", "cooper netties")
     [t] = client.get("/v1/vocab").json()
     assert t["term"] == "Postgres" and t["heard_as"] == []
 

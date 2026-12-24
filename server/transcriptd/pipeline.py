@@ -11,11 +11,11 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from .asr.base import Engine, Transcript, TranscribeRequest, Word
-from .asr.chunking import SpeechSpans, needs_vad, transcribe_long
-from .audio import normalize_gain
 from . import learn, llm, ramble
+from .asr.base import Engine, TranscribeRequest, Transcript, Word
+from .asr.chunking import SpeechSpans, needs_vad, transcribe_long
 from .asr.registry import EngineRegistry
+from .audio import normalize_gain
 from .cleanup import CleanupOptions, cleanup, format_layout
 from .config import Settings, StyleConfig
 from .context import DictationContext, document_terms, is_chat_app, smart_join
@@ -185,8 +185,6 @@ class Pipeline:
         *,
         profile: str | None = None,
         language: str | None = None,
-        cleanup_opts: CleanupOptions | None = None,
-        transcript: Transcript | None = None,
         context: DictationContext | None = None,
         style: str | None = None,
         use_llm: bool | None = None,
@@ -197,14 +195,13 @@ class Pipeline:
         pcm, gain_db = normalize_gain(pcm)
         if gain_db:
             log.debug("quiet input: applied %.1f dB gain", gain_db)
-        if transcript is None:
-            req = TranscribeRequest(pcm=pcm, language=language or prof.language, prompt_terms=self.prompt_terms())
-            spans = self.speech_spans(pcm) if needs_vad(engine, len(pcm)) else None
-            transcript = engine.transcribe(req) if spans is None else transcribe_long(engine, req, spans)
+        req = TranscribeRequest(pcm=pcm, language=language or prof.language, prompt_terms=self.prompt_terms())
+        spans = self.speech_spans(pcm) if needs_vad(engine, len(pcm)) else None
+        transcript = engine.transcribe(req) if spans is None else transcribe_long(engine, req, spans)
         if gain_db:
             transcript.timings_ms["gain_db"] = round(gain_db, 1)
-        return self.finish(transcript, profile=name, duration_ms=duration_ms, cleanup_opts=cleanup_opts,
-                           context=context, style=style, use_llm=use_llm)
+        return self.finish(transcript, profile=name, duration_ms=duration_ms, context=context,
+                           style=style, use_llm=use_llm)
 
     def restyle(self, stored: dict, style: str | None, use_llm: bool | None = None,
                 app: str | None = None) -> DictationResult:
@@ -227,7 +224,6 @@ class Pipeline:
         *,
         profile: str,
         duration_ms: int,
-        cleanup_opts: CleanupOptions | None = None,
         context: DictationContext | None = None,
         style: str | None = None,
         use_llm: bool | None = None,
@@ -247,7 +243,7 @@ class Pipeline:
         words, reps = matcher.apply(raw_words, scored=transcript.scored)
         vocab_text = " ".join(w.text for w in words)
 
-        opts = cleanup_opts or CleanupOptions(
+        opts = CleanupOptions(
             remove_fillers=self.settings.cleanup.remove_fillers,
             collapse_stutters=self.settings.cleanup.collapse_stutters,
             capitalize_first=self.settings.cleanup.capitalize_first,
@@ -284,7 +280,7 @@ class Pipeline:
         if llm_on:
             t0 = time.perf_counter()
             try:
-                cleaned = self.rewriter(cleaned) if lists else self.rewriter(cleaned, lists=False)
+                cleaned = self.rewriter(cleaned, lists=lists)
             except Exception as exc:  # the LLM is optional; never block a dictation on it
                 log.warning("llm cleanup skipped: %s", exc)
             llm_ms = round((time.perf_counter() - t0) * 1000, 1)

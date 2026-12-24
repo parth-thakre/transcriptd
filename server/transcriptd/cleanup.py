@@ -103,10 +103,6 @@ def format_layout(text: str, layout: str) -> str:
     return text
 
 
-def _cap(s: str) -> str:
-    return _capitalize_first(s)
-
-
 def _paragraphs(sentences: list[str], per_paragraph: int = 0) -> list[str]:
     """Group sentences, starting a new paragraph at a topic change ("Also, ...")."""
     paras: list[list[str]] = []
@@ -134,9 +130,9 @@ def _note(text: str) -> str:
         lead, items, rest = found
         flush()
         bullets = "\n".join("• " + item for item in items)
-        blocks.append(f"{_cap(lead)}:\n{bullets}" if lead else bullets)
+        blocks.append(f"{_capitalize_first(lead)}:\n{bullets}" if lead else bullets)
         if rest:
-            prose.append(_cap(rest))
+            prose.append(_capitalize_first(rest))
     flush()
     return "\n\n".join(blocks)
 
@@ -227,12 +223,12 @@ def _email(text: str) -> str:
     text = text.strip()
     greeting = signoff = ""
     if m := _GREETING.match(text):
-        greeting, text = m.group(1), _cap(m.group(2))
+        greeting, text = m.group(1), _capitalize_first(m.group(2))
     if m := _SIGNOFF.search(text):
         phrase, punct, name = m.group(1), m.group(2), m.group(3).strip()
         body = text[: m.start()].rstrip()
         if body:
             text = body
-            signoff = _cap(phrase) + ("," if name else punct or "") + ("\n" + name if name else "")
+            signoff = _capitalize_first(phrase) + ("," if name else punct or "") + ("\n" + name if name else "")
     body = "\n\n".join(_paragraphs(_SENTENCE.split(text), per_paragraph=3)) if text else ""
     return "\n\n".join(x for x in (greeting, body, signoff) if x)

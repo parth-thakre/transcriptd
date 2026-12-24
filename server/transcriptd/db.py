@@ -39,7 +39,7 @@ class VocabTerm(SQLModel, table=True):
     aliases_json: str = Field(default="[]", sa_column=Column(Text))
     heard_as_json: str = Field(default="[]", sa_column=Column(Text))
     language: str | None = None
-    added_from: str = "manual"  # manual | overlay_edit | correction_hotkey | low_confidence | import
+    added_from: str = "manual"  # manual, import, or the correction source that taught it
     use_count: int = 0
     created_at: datetime = Field(default_factory=now)
 
@@ -206,16 +206,11 @@ class Database:
             s.connection().exec_driver_sql("BEGIN IMMEDIATE")
             yield s
 
-    def add_heard_as(self, term_id: int, key: str, heard: str, s: Session | None = None) -> bool:
+    def add_heard_as(self, s: Session, term_id: int, key: str, heard: str) -> bool:
         """Add `heard` (a normalized key) to the heard_as of vocab term `term_id`, if it is still
         the term with normalized key `key`; False if it is gone. Never creates a term: a
         correction read before a delete must not bring the term back, and an id alone could
-        name another term. With `s` (a `write_session`) it joins that transaction, uncommitted."""
-        if s is None:
-            with self.write_session() as own:
-                ok = self.add_heard_as(term_id, key, heard, own)
-                own.commit()
-            return ok
+        name another term. Joins the transaction of `s` (a `write_session`), uncommitted."""
         t = s.get(VocabTerm, term_id)
         if t is None or normalize_key(t.term) != key:
             return False

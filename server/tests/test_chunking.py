@@ -40,9 +40,6 @@ class WindowedEngine:
             words += [Word("Thanks", 30_000, 40_000), Word("for", 40_000, 50_000), Word("watching!", 50_000, 60_000)]
         return Transcript(words=words, language="en", scored=False, engine="fake", model="fake")
 
-    def supports_streaming(self):
-        return False
-
     def close(self):
         pass
 
