@@ -24,7 +24,7 @@ pub fn start(spec: HotkeySpec, tx: Sender<HotkeyEvent>) -> Result<()> {
         let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), None, 0).expect("SetWindowsHookExW");
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            TranslateMessage(&msg);
+            let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
         let _ = UnhookWindowsHookEx(hook);

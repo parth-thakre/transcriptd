@@ -104,13 +104,6 @@ impl SavedClipboard {
     }
 }
 
-/// Inject `text` using the configured method, without an accessibility backend
-/// (`InjectMethod::Accessibility` therefore uses the clipboard).
-#[allow(dead_code)]
-pub fn inject(inj: &mut dyn Injector, cfg: &InjectConfig, text: &str) -> Result<&'static str> {
-    inject_with(inj, cfg, text, None)
-}
-
 /// Inject `text` using the configured method. Returns the method actually used:
 /// "accessibility", "type" or "clipboard".
 ///

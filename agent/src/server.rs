@@ -78,7 +78,7 @@ pub struct DictateSession {
 
 /// How long a cancelled session may take to tell the server before its tasks are
 /// aborted (a dead connection would otherwise hold them, and the audio pump, forever).
-const CANCEL_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+const CANCEL_GRACE: Duration = Duration::from_secs(2);
 
 impl DictateSession {
     pub async fn open(cfg: &AgentConfig, app_hint: Option<String>, context: Option<serde_json::Value>) -> Result<Self> {
@@ -100,13 +100,10 @@ impl DictateSession {
 
         // Writer task.
         let writer = tokio::spawn(async move {
-            fn binary(frame: Vec<i16>) -> Message {
-                Message::Binary(frame.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>().into())
-            }
             loop {
                 tokio::select! {
                     Some(frame) = audio_rx.recv() => {
-                        if sink.send(binary(frame)).await.is_err() { break; }
+                        if sink.send(pcm_message(frame)).await.is_err() { break; }
                     }
                     Some(cmd) = ctl_rx.recv() => {
                         // "end" comes after the last frame was queued; select! picks
@@ -114,7 +111,7 @@ impl DictateSession {
                         if cmd == "end" {
                             let mut failed = false;
                             while let Ok(frame) = audio_rx.try_recv() {
-                                if sink.send(binary(frame)).await.is_err() { failed = true; break; }
+                                if sink.send(pcm_message(frame)).await.is_err() { failed = true; break; }
                             }
                             if failed { break; }
                         }
@@ -153,11 +150,6 @@ impl DictateSession {
 
     pub fn audio_tx_clone(&self) -> mpsc::Sender<Vec<i16>> {
         self.audio_tx.clone()
-    }
-
-    #[allow(dead_code)]
-    pub fn send_audio(&self, frame: Vec<i16>) -> Result<()> {
-        self.audio_tx.try_send(frame).map_err(|_| anyhow!("audio channel full or closed"))
     }
 
     /// Send "end" once `flushed` completes (all captured audio queued), without making
@@ -210,13 +202,13 @@ impl MeetingSession {
                     Some(()) = ctl_rx.recv() => {
                         // Keep the final capture frames ahead of the end marker.
                         while let Ok(frame) = audio_rx.try_recv() {
-                            if send_meeting_frame(&mut sink, frame).await.is_err() { return; }
+                            if sink.send(pcm_message(frame)).await.is_err() { return; }
                         }
                         let _ = sink.send(Message::Text(r#"{"type":"end"}"#.into())).await;
                         break;
                     }
                     Some(frame) = audio_rx.recv() => {
-                        if send_meeting_frame(&mut sink, frame).await.is_err() { break; }
+                        if sink.send(pcm_message(frame)).await.is_err() { break; }
                     }
                     else => break,
                 }
@@ -271,69 +263,54 @@ impl MeetingSession {
     }
 }
 
-async fn send_meeting_frame<S>(sink: &mut S, frame: Vec<i16>) -> Result<()>
-where
-    S: futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
-{
-    let bytes: Vec<u8> = frame.iter().flat_map(|s| s.to_le_bytes()).collect();
-    sink.send(Message::Binary(bytes.into())).await?;
-    Ok(())
+fn pcm_message(frame: Vec<i16>) -> Message {
+    Message::Binary(frame.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>().into())
 }
 
-pub async fn post_file(cfg: &AgentConfig, path: &str, file: &std::path::Path) -> Result<()> {
-    reqwest_lite::Client::new().post_file(&cfg.http_url(path), &cfg.token, file).await
-}
-
-/// POST JSON helper for creating meetings.
-pub async fn post_json(cfg: &AgentConfig, path: &str, body: serde_json::Value) -> Result<serde_json::Value> {
-    reqwest_lite::Client::new().post_json(&cfg.http_url(path), &cfg.token, body).await
-}
+pub use http::{post_file, post_json};
 
 /// Minimal HTTP/1.1 client on top of tokio, over plain TCP (`http://`) or rustls (`https://`).
-mod reqwest_lite {
+mod http {
     use anyhow::{anyhow, Context, Result};
     use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+    use crate::config::AgentConfig;
 
     pub trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
     impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
-    pub struct Client;
-    impl Client {
-        pub fn new() -> Self { Self }
+    pub async fn post_json(cfg: &AgentConfig, path: &str, body: serde_json::Value) -> Result<serde_json::Value> {
+        let payload = body.to_string();
+        let (mut s, target) = connect(&cfg.http_url(path)).await?;
+        let req = format!(
+            "POST {} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            target.path, target.host_header, cfg.token, payload.len()
+        );
+        s.write_all(req.as_bytes()).await?;
+        s.flush().await?;
+        let body = response(&mut s).await?;
+        Ok(serde_json::from_str(&body)?)
+    }
 
-        pub async fn post_json(&self, url: &str, token: &str, body: serde_json::Value) -> Result<serde_json::Value> {
-            let payload = body.to_string();
-            let (mut s, target) = connect(url).await?;
-            let req = format!(
-                "POST {} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
-                target.path, target.host_header, payload.len()
-            );
-            s.write_all(req.as_bytes()).await?;
-            s.flush().await?;
-            let body = response(&mut s).await?;
-            Ok(serde_json::from_str(&body)?)
-        }
-
-        pub async fn post_file(&self, url: &str, token: &str, file: &std::path::Path) -> Result<()> {
-            let boundary = format!("transcriptd-{}-{}", std::process::id(),
-                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos());
-            let prefix = format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"meeting.wav\"\r\nContent-Type: audio/wav\r\n\r\n");
-            let suffix = format!("\r\n--{boundary}--\r\n");
-            let mut source = tokio::fs::File::open(file).await?;
-            let length = prefix.len() as u64 + source.metadata().await?.len() + suffix.len() as u64;
-            let (mut s, target) = connect(url).await?;
-            let req = format!(
-                "POST {} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {token}\r\nContent-Type: multipart/form-data; boundary={boundary}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n",
-                target.path, target.host_header
-            );
-            s.write_all(req.as_bytes()).await?;
-            s.write_all(prefix.as_bytes()).await?;
-            tokio::io::copy(&mut source, &mut s).await?;
-            s.write_all(suffix.as_bytes()).await?;
-            s.flush().await?;
-            response(&mut s).await?;
-            Ok(())
-        }
+    pub async fn post_file(cfg: &AgentConfig, path: &str, file: &std::path::Path) -> Result<()> {
+        let boundary = format!("transcriptd-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos());
+        let prefix = format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"meeting.wav\"\r\nContent-Type: audio/wav\r\n\r\n");
+        let suffix = format!("\r\n--{boundary}--\r\n");
+        let mut source = tokio::fs::File::open(file).await?;
+        let length = prefix.len() as u64 + source.metadata().await?.len() + suffix.len() as u64;
+        let (mut s, target) = connect(&cfg.http_url(path)).await?;
+        let req = format!(
+            "POST {} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nContent-Type: multipart/form-data; boundary={boundary}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n",
+            target.path, target.host_header, cfg.token
+        );
+        s.write_all(req.as_bytes()).await?;
+        s.write_all(prefix.as_bytes()).await?;
+        tokio::io::copy(&mut source, &mut s).await?;
+        s.write_all(suffix.as_bytes()).await?;
+        s.flush().await?;
+        response(&mut s).await?;
+        Ok(())
     }
 
     pub struct Target {

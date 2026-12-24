@@ -69,15 +69,6 @@ impl Chord {
         let key = key.ok_or_else(|| anyhow!("chord {spec:?} has no main key"))?;
         Ok(Self { modifiers, key })
     }
-
-    /// True when `key` is a modifier key name itself (e.g. hotkey = "rightalt").
-    #[allow(dead_code)]
-    pub fn main_is_modifier(&self) -> bool {
-        matches!(
-            self.key.as_str(),
-            "leftctrl" | "rightctrl" | "leftalt" | "rightalt" | "leftshift" | "rightshift" | "leftmeta" | "rightmeta"
-        )
-    }
 }
 
 /// Shared chord-state tracker used by both platform backends. Feed it key names with
@@ -131,6 +122,7 @@ pub struct HotkeySpec {
     pub ptt: Chord,
     pub correction: Option<Chord>,
     /// Name of our own uinput device so its events are ignored (Linux).
+    #[cfg_attr(windows, allow(dead_code))]
     pub ignore_device_name: String,
 }
 
@@ -173,7 +165,6 @@ mod tests {
     #[test]
     fn single_modifier_key_as_hotkey() {
         let c = Chord::parse("rightalt").unwrap();
-        assert!(c.main_is_modifier());
         let mut t = ChordTracker::new(vec![(HotkeyId::Ptt, c)]);
         assert_eq!(t.feed("rightalt", true), vec![HotkeyEvent::Down(HotkeyId::Ptt)]);
         assert_eq!(t.feed("rightalt", false), vec![HotkeyEvent::Up(HotkeyId::Ptt)]);

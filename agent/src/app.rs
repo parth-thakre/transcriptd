@@ -484,8 +484,6 @@ impl App {
         self.watch = Some(tokio::spawn(watch_pasted(rb, events, dictation_id, pasted)));
     }
 
-    /// Stop the watcher, after one last immediate look so a correction made right
-    /// before the next dictation is not lost.
     fn stop_watch(&mut self) {
         if let Some(h) = self.watch.take() {
             h.abort();
@@ -664,7 +662,7 @@ impl App {
 async fn watch_pasted(rb: Arc<Mutex<Box<dyn Readback>>>, events: mpsc::Sender<Event>, dictation_id: Option<i64>, pasted: String) {
     use std::collections::HashSet;
 
-    let mut reported: HashSet<(String, String)> = HashSet::new();
+    let mut reported: HashSet<CorrectionPair> = HashSet::new();
     let mut control: Option<FocusId> = None;
     let mut misses = 0u8;
     // First look shortly after the paste, then back off; total window about one minute.
@@ -701,13 +699,9 @@ async fn watch_pasted(rb: Arc<Mutex<Box<dyn Readback>>>, events: mpsc::Sender<Ev
                 }
             }
             Observation::Unchanged => misses = 0,
-            Observation::Edited { corrections, .. } => {
+            Observation::Edited { corrections } => {
                 misses = 0;
-                let fresh: Vec<CorrectionPair> = corrections
-                    .into_iter()
-                    .filter(|c| reported.insert((c.heard.clone(), c.meant.clone())))
-                    .map(|c| CorrectionPair { heard: c.heard, meant: c.meant })
-                    .collect();
+                let fresh: Vec<CorrectionPair> = corrections.into_iter().filter(|c| reported.insert(c.clone())).collect();
                 if !fresh.is_empty() {
                     tracing::info!("learned {} correction(s) from {}", fresh.len(), snap.app);
                     let _ = events.send(Event::Corrections { dictation_id, app: snap.app.clone(), corrections: fresh }).await;
@@ -732,7 +726,7 @@ fn is_short_press(pressed: Instant, released: Instant) -> bool {
 
 fn dummy_capture() -> Capture {
     let (_tx, rx) = crossbeam_channel::bounded(0);
-    Capture::new(rx, "none".into(), Box::new(()))
+    Capture::new(rx, Box::new(()))
 }
 
 fn slugify(s: &str) -> String {

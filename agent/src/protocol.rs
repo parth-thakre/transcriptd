@@ -41,7 +41,6 @@ pub enum Command {
     Quit,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
@@ -79,7 +78,8 @@ pub enum Event {
     Warning { message: String, fatal: bool, code: &'static str },
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// One correction the user typed over pasted text.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct CorrectionPair {
     pub heard: String,
     pub meant: String,

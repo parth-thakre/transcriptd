@@ -124,7 +124,7 @@ pub fn record(target: Option<&str>) -> Result<Capture> {
         }
     })?;
     tracing::info!("capture on {label}");
-    Ok(Capture::new(rx, label, Box::new(KillOnDrop(child))))
+    Ok(Capture::new(rx, Box::new(KillOnDrop(child))))
 }
 
 struct KillOnDrop(Child);

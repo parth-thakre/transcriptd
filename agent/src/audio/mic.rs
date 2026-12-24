@@ -111,7 +111,7 @@ pub(crate) fn open_input(dev: cpal::Device) -> Result<Capture> {
     };
     stream.play()?;
     tracing::info!("mic capture on {name} @ {src_rate} Hz x{channels}");
-    Ok(Capture::new(rx, name, Box::new(SendStream(stream))))
+    Ok(Capture::new(rx, Box::new(SendStream(stream))))
 }
 
 /// cpal::Stream is !Send on some hosts; the handle only ever lives on the app thread.

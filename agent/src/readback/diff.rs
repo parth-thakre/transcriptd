@@ -1,12 +1,7 @@
 //! Locate pasted text inside a field's current contents and extract the word-level
 //! substitutions the user made. Pure logic, unit-tested; no platform code.
 
-/// One correction the user typed over pasted text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Correction {
-    pub heard: String,
-    pub meant: String,
-}
+use crate::protocol::CorrectionPair;
 
 /// Outcome of comparing what we pasted with what the field holds now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,12 +11,16 @@ pub enum Observation {
     /// The pasted region is unchanged.
     Unchanged,
     /// The user edited the region; these are the word substitutions worth learning.
-    Edited { corrections: Vec<Correction>, region_now: String },
+    Edited { corrections: Vec<CorrectionPair> },
+}
+
+/// `w` without the punctuation around it.
+fn trim_word(w: &str) -> &str {
+    w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-')
 }
 
 fn norm(w: &str) -> String {
-    w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-')
-        .to_lowercase()
+    trim_word(w).to_lowercase()
 }
 
 fn words(s: &str) -> Vec<String> {
@@ -30,15 +29,14 @@ fn words(s: &str) -> Vec<String> {
 
 /// Find where `pasted` sits in `current`, allowing edits: returns the window of
 /// `current` words that best matches, or None if fewer than half the words match.
-fn locate<'a>(pasted_n: &[String], current_w: &'a [String]) -> Option<(usize, usize)> {
+fn locate(pasted_n: &[String], current_w: &[String]) -> Option<(usize, usize)> {
     if pasted_n.is_empty() || current_w.is_empty() {
         return None;
     }
     let current_n: Vec<String> = current_w.iter().map(|w| norm(w)).collect();
-    // Anchor on the first and last three normalized words; scan candidate starts.
     let n = pasted_n.len();
     let mut best: Option<(usize, usize, usize)> = None; // (start, end, matched)
-    let max_len = (n * 3 / 2 + 3).max(n);
+    let max_len = n * 3 / 2 + 3;
     for start in 0..current_n.len() {
         // Quick reject: first word should appear near `start`.
         let head_ok = (start..(start + 2).min(current_n.len())).any(|k| current_n[k] == pasted_n[0]);
@@ -68,7 +66,6 @@ fn lcs_len(a: &[String], b: &[String]) -> usize {
     prev[b.len()]
 }
 
-/// Myers-free simple diff: LCS backtrack yielding (op, a_idx, b_idx) runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Op {
     Eq,
@@ -76,6 +73,7 @@ enum Op {
     Ins,
 }
 
+/// LCS backtrack from `a` to `b`, one op per word.
 fn diff_ops(a: &[String], b: &[String]) -> Vec<Op> {
     let (n, m) = (a.len(), b.len());
     let mut dp = vec![vec![0usize; m + 1]; n + 1];
@@ -110,7 +108,7 @@ pub fn observe(pasted: &str, current: &str) -> Observation {
     let pasted_n: Vec<String> = pasted_w.iter().map(|w| norm(w)).filter(|w| !w.is_empty()).collect();
     let current_w = words(current);
     let Some((s, e)) = locate(&pasted_n, &current_w) else { return Observation::Gone };
-    let region: Vec<String> = current_w[s..e].to_vec();
+    let region = &current_w[s..e];
     let region_n: Vec<String> = region.iter().map(|w| norm(w)).collect();
     if region_n == pasted_n {
         return Observation::Unchanged;
@@ -137,7 +135,7 @@ pub fn observe(pasted: &str, current: &str) -> Observation {
                             i += 1;
                         }
                         Op::Ins => {
-                            ins.push(region[j].clone());
+                            ins.push(region[j].as_str());
                             j += 1;
                         }
                         Op::Eq => unreachable!(),
@@ -148,15 +146,15 @@ pub fn observe(pasted: &str, current: &str) -> Observation {
                 // user writing more or trimming, not a mishearing. Keep them short.
                 if !dels.is_empty() && !ins.is_empty() && dels.len() <= 3 && ins.len() <= 3 {
                     let heard = dels.join(" ");
-                    let meant = ins.iter().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-')).collect::<Vec<_>>().join(" ");
+                    let meant = ins.iter().map(|w| trim_word(w)).collect::<Vec<_>>().join(" ");
                     if !meant.is_empty() && norm(&meant) != heard {
-                        corrections.push(Correction { heard, meant });
+                        corrections.push(CorrectionPair { heard, meant });
                     }
                 }
             }
         }
     }
-    Observation::Edited { corrections, region_now: region.join(" ") }
+    Observation::Edited { corrections }
 }
 
 #[cfg(test)]
@@ -175,8 +173,8 @@ mod tests {
         let pasted = "deploy it to cooper netties on friday";
         let current = "Hi team. Deploy it to Kubernetes on Friday. Thanks!";
         match observe(pasted, current) {
-            Observation::Edited { corrections, .. } => {
-                assert_eq!(corrections, vec![Correction { heard: "cooper netties".into(), meant: "Kubernetes".into() }]);
+            Observation::Edited { corrections } => {
+                assert_eq!(corrections, vec![CorrectionPair { heard: "cooper netties".into(), meant: "Kubernetes".into() }]);
             }
             other => panic!("{other:?}"),
         }
@@ -187,8 +185,8 @@ mod tests {
         let pasted = "ask mark about the api";
         let current = "ask Marc about the API";
         match observe(pasted, current) {
-            Observation::Edited { corrections, .. } => {
-                assert_eq!(corrections, vec![Correction { heard: "mark".into(), meant: "Marc".into() }]);
+            Observation::Edited { corrections } => {
+                assert_eq!(corrections, vec![CorrectionPair { heard: "mark".into(), meant: "Marc".into() }]);
             }
             other => panic!("{other:?}"),
         }
@@ -219,8 +217,8 @@ mod tests {
         let pasted = "कल की meeting में हमने decide किया";
         let current = "कल की मीटिंग में हमने decide किया";
         match observe(pasted, current) {
-            Observation::Edited { corrections, .. } => {
-                assert_eq!(corrections, vec![Correction { heard: "meeting".into(), meant: "मीटिंग".into() }]);
+            Observation::Edited { corrections } => {
+                assert_eq!(corrections, vec![CorrectionPair { heard: "meeting".into(), meant: "मीटिंग".into() }]);
             }
             other => panic!("{other:?}"),
         }

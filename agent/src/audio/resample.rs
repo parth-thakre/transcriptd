@@ -15,10 +15,6 @@ impl Resampler {
         Self { src, dst, history: vec![0.0; taps.len().saturating_sub(1)], taps, pos: 0.0 }
     }
 
-    pub fn identity(&self) -> bool {
-        self.src == self.dst
-    }
-
     pub fn process(&mut self, input: &[f32]) -> Vec<f32> {
         if self.src == self.dst {
             return input.to_vec();
