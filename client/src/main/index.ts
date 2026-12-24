@@ -9,7 +9,7 @@ import { findCorrections } from './corrections'
 import { SettingsStore, toAgentConfig, validateSettings } from './settings'
 import type {
   AgentEvent, AgentStatus, ClientEvent, Correction, CorrectionReply, Meeting, Page,
-  RuntimeState, Settings, VocabInput, VocabSuggestion, DictationResult } from '../shared/types'
+  RuntimeState, VocabInput, VocabSuggestion, DictationResult } from '../shared/types'
 
 if (process.platform === 'linux' && (process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === 'wayland')) {
   app.commandLine.appendSwitch('ozone-platform-hint', 'auto')

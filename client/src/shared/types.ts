@@ -25,7 +25,7 @@ export interface DictationResult {
 }
 export interface DictationRow { id: number; created_at: string; profile: string; language: string | null; raw_text: string; text: string; duration_ms: number; app_hint: string | null }
 export interface DictationDetail { id: number; created_at: string; result: DictationResult }
-export interface Health { ok: boolean; version: string; default_profile: string; profiles: Record<string, Record<string, unknown>>; loaded: unknown; vocab_terms: number; llm_configured: boolean }
+export interface Health { ok: boolean; version: string; default_profile: string; profiles: Record<string, Record<string, unknown>>; loaded: Record<string, { engine: string; model: string; device: string | null }>; vocab_terms: number; llm_configured: boolean }
 export interface VocabInput { term: string; aliases: string[]; heard_as: string[]; language?: string | null; added_from?: string }
 export interface VocabTerm extends VocabInput { id: number }
 export interface Correction { heard: string; meant: string; dictation_id?: number | null; source?: string }

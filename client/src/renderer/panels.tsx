@@ -1,11 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { Feedback, Keys } from './components';
+import { Feedback, Keys, message } from './components';
 import type { FormEvent } from 'react';
 import type { Devices, Health, InjectOptions, RuntimeState, Settings, VocabInput, VocabTerm } from '../shared/types';
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function optional(value: string): string | null {
   return value.trim() || null;
@@ -69,12 +65,12 @@ export function SettingsPanel() {
       if (!active || receivedSettings) return;
       setSaved(value);
       if (!dirty.current) setSettings(value);
-    }).catch((reason: unknown) => { if (active) setError(`Could not load settings. ${errorMessage(reason)}`); });
+    }).catch((reason: unknown) => { if (active) setError(`Could not load settings. ${message(reason)}`); });
     void window.transcriptd.getState().then((value) => {
       if (!active) return;
       if (!receivedState) setRuntime(value);
       if (!receivedDevices) setDevices(value.devices);
-    }).catch((reason: unknown) => { if (active) setError(`Could not load agent status. ${errorMessage(reason)}`); });
+    }).catch((reason: unknown) => { if (active) setError(`Could not load agent status. ${message(reason)}`); });
     return () => { active = false; unsubscribe(); };
   }, [loadKey]);
 
@@ -96,7 +92,7 @@ export function SettingsPanel() {
     setError(null);
     setNotice(null);
     try { await work(); }
-    catch (reason) { setError(errorMessage(reason)); }
+    catch (reason) { setError(message(reason)); }
     finally { setPending(null); }
   }
 
@@ -133,7 +129,7 @@ export function SettingsPanel() {
   const connectionHealth = settings && health?.serverUrl === settings.serverUrl.trim() && health.token === settings.token ? health.value : null;
   const busy = pending !== null;
   const profiles = Object.keys(connectionHealth?.profiles ?? {});
-  const models = connectionHealth ? describeLoaded(connectionHealth.loaded) : '';
+  const models = connectionHealth ? Object.keys(connectionHealth.loaded).join(', ') : '';
 
   return (
     <section className="page page-scroll" aria-labelledby="settings-title">
@@ -310,14 +306,6 @@ export function SettingsPanel() {
   );
 }
 
-function describeLoaded(loaded: unknown): string {
-  if (loaded == null) return '';
-  if (typeof loaded === 'string') return loaded;
-  if (Array.isArray(loaded)) return loaded.map(item => typeof item === 'string' ? item : JSON.stringify(item)).join(', ');
-  if (typeof loaded === 'object') return Object.entries(loaded as Record<string, unknown>).map(([k, v]) => typeof v === 'string' || typeof v === 'number' ? `${k}: ${v}` : k).join(', ');
-  return String(loaded);
-}
-
 interface VocabDraft {
   term: string;
   aliases: string;
@@ -356,7 +344,7 @@ export function VocabularyPanel() {
   }, []);
 
   useEffect(() => {
-    void load().catch((reason: unknown) => setError(`Could not load vocabulary. ${errorMessage(reason)}`));
+    void load().catch((reason: unknown) => setError(`Could not load vocabulary. ${message(reason)}`));
     return () => { request.current += 1; };
   }, [load]);
 
@@ -366,7 +354,7 @@ export function VocabularyPanel() {
     setError(null);
     setNotice(null);
     try { await work(); }
-    catch (reason) { setError(errorMessage(reason)); }
+    catch (reason) { setError(message(reason)); }
     finally { setPending(null); }
   }
 

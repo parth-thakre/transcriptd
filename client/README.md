@@ -28,12 +28,12 @@ The smoke script uses the running local server and agent without opening Electro
 
 Build the agent for the target OS with `cargo build --release`, then run `bun run dist:linux` or `bun run dist:win` from this directory. These scripts stage the matching release binary into `client/bin`. Set `TRANSCRIPTD_AGENT` to a target-specific binary when cross-building. Installers do not include speech models or the server.
 
-Linux targets are AppImage, rpm, and deb. The udev rule ships in the application's resources; installing it still requires administrator approval. Windows uses NSIS. Package metadata currently points to `https://github.com/parth-thakre/transcriptd`; update it if the project is published elsewhere. `bun run icons` regenerates the checked-in PNG icons.
+Linux targets are AppImage, rpm, and deb. The udev rule ships in the application's resources; installing it still requires administrator approval. Windows targets are an NSIS installer and a portable exe. `bun run icons` regenerates the checked-in PNG icons.
 
 ## Behavior and limits
 
 - The tray keeps the app running when the main window closes. Quit from the tray to stop it.
-- The overlay stays visible while recording and for four seconds after a final result. Hovering or editing pauses dismissal. It never requests focus when a result arrives.
+- The overlay stays visible while recording and hides once the text is in. Settings can keep the result up for four seconds, always or only when something was changed or uncertain; hovering or editing pauses dismissal. It never requests focus when a result arrives.
 - Raw ASR text and cleanup edits remain intact. Accepted cleanup changes are underlined; low-confidence words have dotted marks. The audit lists rejected edits too. Overlay corrections update the server's final text, not the raw evidence. They do not replace text already pasted into another application. Re-inject from history if needed.
 - Re-injection hides the main window and waits 1.5 seconds. Focus the target application during that delay. The client does not try to restore another application's focus on Wayland.
 - Meeting audio capture, live streaming, WAV backup, and upload belong to the agent. The client displays its segment events and can request processing again after upload. Summarization requires the server's LLM configuration.

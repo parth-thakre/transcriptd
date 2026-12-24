@@ -75,12 +75,9 @@ async function main(): Promise<void> {
   try {
     for (const path of Object.values(env).filter(value => value !== env.TRANSCRIPTD_AGENT)) await mkdir(path, { recursive: true, mode: 0o700 });
     // Rust loads config before hello; seed safe hotkeys before launching it.
-    const configDirs = [join(env.XDG_CONFIG_HOME, 'transcriptd')];
-    if (process.platform === 'darwin') configDirs.push(join(env.HOME, 'Library', 'Application Support', 'transcriptd'));
-    for (const path of configDirs) {
-      await mkdir(path, { recursive: true, mode: 0o700 });
-      await writeFile(join(path, 'agent.json'), JSON.stringify(config), { mode: 0o600 });
-    }
+    const configDir = join(env.XDG_CONFIG_HOME, 'transcriptd');
+    await mkdir(configDir, { recursive: true, mode: 0o700 });
+    await writeFile(join(configDir, 'agent.json'), JSON.stringify(config), { mode: 0o600 });
     Object.assign(process.env, env);
     agent.on('log', line => console.log(`[agent] ${token ? line.replaceAll(token, '[redacted]') : line}`));
     const hello = event(agent, 'hello'), configured = event(agent, 'configured');
@@ -92,7 +89,7 @@ async function main(): Promise<void> {
     assert.equal(result.type, 'devices');
     if (result.type === 'devices') console.log(`Agent passed: hello, configure, ping, ${result.inputs.length} inputs and ${result.outputs.length} outputs.`);
     await agent.stop();
-    const saved = JSON.parse(await readFile(join(configDirs[process.platform === 'darwin' ? 1 : 0], 'agent.json'), 'utf8'));
+    const saved = JSON.parse(await readFile(join(configDir, 'agent.json'), 'utf8'));
     assert.equal(saved.auto_inject, false);
     assert.equal(saved.correction_hotkey, null);
     console.log('Agent quit cleanly. Isolated test files removed; user config was not changed.');

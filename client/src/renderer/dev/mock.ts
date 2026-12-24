@@ -81,7 +81,7 @@ const state: RuntimeState = {
   devices: { inputs: [{ name: 'Built-in Audio Analog Stereo', default: true }, { name: 'Blue Yeti', default: false }], outputs: [{ name: 'alsa_output.pci-0000_00_1f.3.analog-stereo.monitor', default: true }] },
   lastResult: params.get('phase') === 'idle' ? null : results[params.get('dictation') ? Number(params.get('dictation')) : 41],
 };
-const health: Health = { ok: true, version: '0.3.1', default_profile: 'default', profiles: { default: {}, indic: {}, 'meeting-large': {} }, loaded: { asr: 'parakeet-tdt-0.6b-v3', indic: 'indicconformer-hi-mr' }, vocab_terms: vocab.length, llm_configured: true };
+const health: Health = { ok: true, version: '0.3.1', default_profile: 'default', profiles: { default: {}, indic: {}, 'meeting-large': {} }, loaded: { default: { engine: 'ggml', model: 'parakeet-tdt-0.6b-v2-F16', device: 'Vulkan0' }, indic: { engine: 'hf', model: 'indicconformer-hi-mr', device: 'cuda' } }, vocab_terms: vocab.length, llm_configured: true };
 
 const listeners = new Set<(event: ClientEvent) => void>();
 const emit = (event: ClientEvent) => listeners.forEach(listener => listener(event));
