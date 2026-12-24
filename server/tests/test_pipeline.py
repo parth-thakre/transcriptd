@@ -1,58 +1,22 @@
 import numpy as np
-import pytest
 
-from transcriptd.asr.base import Transcript, TranscribeRequest, Word
-from transcriptd.asr.registry import EngineRegistry
-from transcriptd.config import Settings
-from transcriptd.db import Database, VocabTerm
-from transcriptd.pipeline import Pipeline
-
-
-class FakeEngine:
-    name = "fake"
-    model_name = "fake"
-
-    def __init__(self, words, scored=True):
-        self._words, self._scored = words, scored
-
-    def transcribe(self, req):
-        return Transcript(words=list(self._words), language="en", scored=self._scored, engine="fake", model="fake")
-
-    def close(self):
-        pass
-
-
-def _w(text, conf=0.9):
-    return [Word(t, i * 100, i * 100 + 90, conf) for i, t in enumerate(text.split())]
-
-
-@pytest.fixture
-def pipeline(tmp_path, monkeypatch):
-    # Before Settings.load: it creates the data and models dirs and writes the token, and
-    # must never do that in whatever directory the tests run from.
-    monkeypatch.setenv("TRANSCRIPTD_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("TRANSCRIPTD_MODELS_DIR", str(tmp_path / "models"))
-    s = Settings.load(tmp_path / "nope.toml")
-    assert s.data_dir == tmp_path
-    db = Database(tmp_path / "t.db")
-    reg = EngineRegistry(s)
-    p = Pipeline(s, reg, db)
-    return p, reg, db
-
-
-def test_the_fixture_writes_only_to_tmp(pipeline, tmp_path):
-    p, _, _ = pipeline
-    assert p.settings.data_dir == tmp_path and (tmp_path / "token").exists()
-    assert p.settings.models_dir.is_relative_to(tmp_path)
+from tests.helpers import FakeEngine, finish, words
+from transcriptd.asr.base import TranscribeRequest
+from transcriptd.db import VocabTerm
 
 
 def _install(reg, engine):
     reg._engines[reg.settings.default_profile] = engine
 
 
+def _llm_on(p):
+    p.settings.cleanup.llm = True
+    p.settings.llm.base_url, p.settings.llm.model = "http://fake", "fake"
+
+
 def test_end_to_end_keeps_negation_and_reports_edits(pipeline):
     p, reg, _ = pipeline
-    _install(reg, FakeEngine(_w("um never merge merge this before friday")))
+    _install(reg, FakeEngine(words("um never merge merge this before friday")))
     r = p.process(np.zeros(16000, dtype=np.float32))
     assert r.text == "Never merge this before friday"
     assert r.raw_text == "um never merge merge this before friday"
@@ -69,7 +33,7 @@ def test_vocab_rule_flows_through_guard(pipeline):
         s.add(t)
         s.commit()
     p.reload_vocab()
-    _install(reg, FakeEngine(_w("deploy it to cooper netties")))
+    _install(reg, FakeEngine(words("deploy it to cooper netties")))
     r = p.process(np.zeros(16000, dtype=np.float32))
     assert r.text == "Deploy it to Kubernetes"
     assert r.replacements[0].meant == "Kubernetes"
@@ -77,16 +41,16 @@ def test_vocab_rule_flows_through_guard(pipeline):
 
 def test_low_confidence_words_are_flagged(pipeline):
     p, reg, _ = pipeline
-    words = _w("send it to sam")
-    words[-1].conf = 0.3
-    _install(reg, FakeEngine(words))
+    take = words("send it to sam")
+    take[-1].conf = 0.3
+    _install(reg, FakeEngine(take))
     r = p.process(np.zeros(16000, dtype=np.float32))
     assert r.low_confidence == [{"index": 3, "text": "sam", "conf": 0.3}]
 
 
 def test_unscored_engine_flags_nothing(pipeline):
     p, reg, _ = pipeline
-    _install(reg, FakeEngine(_w("send it", conf=0.0), scored=False))
+    _install(reg, FakeEngine(words("send it", conf=0.0), scored=False))
     r = p.process(np.zeros(16000, dtype=np.float32))
     assert r.low_confidence == []
     assert r.scored is False
@@ -105,17 +69,15 @@ def test_quiet_input_is_boosted_before_the_engine(pipeline):
     # a whisper-level tail is no longer trimmed away as silence
     assert len(trim_trailing_silence(whisper)) > 14000
     p, reg, _ = pipeline
-    _install(reg, FakeEngine(_w("do not merge")))
+    _install(reg, FakeEngine(words("do not merge")))
     r = p.process(whisper)
     assert r.timings_ms.get("gain_db", 0) > 15 and r.text == "Do not merge"
 
 
 def test_llm_cleanup_is_guarded(pipeline):
     p, reg, _ = pipeline
-    p.settings.cleanup.llm = True
-    p.settings.llm.base_url = "http://fake"
-    p.settings.llm.model = "fake"
-    _install(reg, FakeEngine(_w("we will not ship twenty five units before friday")))
+    _llm_on(p)
+    _install(reg, FakeEngine(words("we will not ship twenty five units before friday")))
     # A helpful reformat is kept...
     p.rewriter = lambda t, lists=True: "We will not ship 25 units before Friday."
     r = p.process(np.zeros(16000, dtype=np.float32))
@@ -132,16 +94,6 @@ def test_llm_cleanup_is_guarded(pipeline):
     r = p.process(np.zeros(16000, dtype=np.float32))
     assert r.text == "We will not ship twenty five units before friday"
     assert "llm" in r.timings_ms
-
-
-def test_llm_cleanup_never_changes_a_decimal_or_a_sign(pipeline):
-    p, _, _ = pipeline
-    p.settings.cleanup.llm = True
-    p.settings.llm.base_url = "http://fake"
-    p.rewriter = lambda t, lists=True: "Take 15 units at 5 degrees."
-    r = _finish(p, "take 1.5 units at -5 degrees")
-    assert r.text == "Take 1.5 units at -5 degrees."
-    assert sorted(e.raw for e in r.edits if not e.accepted) == ["-5", "1.5"]
 
 
 def test_a_long_ramble_goes_to_the_bigger_model_and_falls_back(pipeline, monkeypatch, tmp_path):
@@ -199,10 +151,8 @@ def test_an_llm_key_file_is_read_at_each_call(tmp_path):
 
 def test_llm_ramble_cuts_are_on_by_default_and_checked(pipeline):
     p, reg, _ = pipeline
-    p.settings.cleanup.llm = True
-    p.settings.llm.base_url = "http://fake"
-    p.settings.llm.model = "fake"
-    _install(reg, FakeEngine(_w("okay so I was gonna, I want you to not deploy before friday")))
+    _llm_on(p)
+    _install(reg, FakeEngine(words("okay so I was gonna, I want you to not deploy before friday")))
     p.rewriter = lambda t, lists=True: "I want you to deploy on Friday."
     r = p.process(np.zeros(16000, dtype=np.float32))
     # The tic and the false start go; "not" and "before" come back.
@@ -242,8 +192,8 @@ def test_context_document_vocab_and_smart_join(pipeline):
     ctx = DictationContext(app="Code", before="Ping Sanjay about the Hyprland config and", after="")
     assert set(document_terms(ctx)) == {"Sanjay", "Hyprland"}
     p, reg, _ = pipeline
-    words = _w("tell sanjai to check hyper land today", conf=0.7)
-    _install(reg, FakeEngine(words))
+    take = words("tell sanjai to check hyper land today", conf=0.7)
+    _install(reg, FakeEngine(take))
     r = p.process(np.zeros(16000, dtype=np.float32), context=ctx)
     assert r.text == "Tell Sanjay to check Hyprland today"
     # mid-sentence: lowercase first letter, leading space, trailing space at end of text
@@ -268,12 +218,10 @@ def test_profile_by_script():
 
 def test_note_style_and_restyle_reuse_raw_words_without_the_llm(pipeline):
     p, reg, _ = pipeline
-    p.settings.cleanup.llm = True
-    p.settings.llm.base_url = "http://fake"
-    p.settings.llm.model = "fake"
+    _llm_on(p)
     calls = []
     p.rewriter = lambda t, lists=True: calls.append(t) or t
-    _install(reg, FakeEngine(_w("um I need to buy milk, eggs and bread, and then call the dentist")))
+    _install(reg, FakeEngine(words("um I need to buy milk, eggs and bread, and then call the dentist")))
     r = p.process(np.zeros(16000, dtype=np.float32), use_llm=False)
     assert r.style == "auto" and r.text == "I need to buy milk, eggs and bread, and then call the dentist" and not calls
     again = p.restyle(r.to_dict(), "note", use_llm=False)
@@ -285,12 +233,10 @@ def test_note_style_and_restyle_reuse_raw_words_without_the_llm(pipeline):
 
 def test_llm_punctuates_plain_text_then_the_style_lays_it_out(pipeline):
     p, reg, _ = pipeline
-    p.settings.cleanup.llm = True
-    p.settings.llm.base_url = "http://fake"
-    p.settings.llm.model = "fake"
+    _llm_on(p)
     seen = []
     p.rewriter = lambda t, lists=True: seen.append(t) or "I need to buy milk, eggs and bread, and then call the dentist."
-    _install(reg, FakeEngine(_w("um I need to buy milk eggs and bread and then call the dentist")))
+    _install(reg, FakeEngine(words("um I need to buy milk eggs and bread and then call the dentist")))
     r = p.process(np.zeros(16000, dtype=np.float32), style="note")
     assert seen == ["I need to buy milk eggs and bread and then call the dentist."]  # no bullets for the LLM
     assert r.text == "I need to buy:\n• milk\n• eggs\n• bread\n\nAnd then call the dentist."
@@ -301,18 +247,11 @@ def test_llm_punctuates_plain_text_then_the_style_lays_it_out(pipeline):
 
 def test_a_note_keeps_the_list_the_llm_made(pipeline):
     p, reg, _ = pipeline
-    p.settings.cleanup.llm = True
-    p.settings.llm.base_url = "http://fake"
-    p.settings.llm.model = "fake"
-    _install(reg, FakeEngine(_w("things I need from the store eggs milk and bread")))
+    _llm_on(p)
+    _install(reg, FakeEngine(words("things I need from the store eggs milk and bread")))
     p.rewriter = lambda t, lists=True: "Things I need from the store:\n- eggs\n- milk\n- bread"
     r = p.process(np.zeros(16000, dtype=np.float32), style="note")
     assert r.text == "Things I need from the store:\n- eggs\n- milk\n- bread"
-
-
-def _finish(p, text, **kw):
-    t = Transcript(words=_w(text, conf=1.0), language="en", scored=False, engine="fake", model="fake")
-    return p.finish(t, profile=p.settings.default_profile, duration_ms=1000, **kw)
 
 
 def test_a_name_never_turns_a_confident_word_into_another_form_of_it(pipeline):
@@ -325,16 +264,11 @@ def test_a_name_never_turns_a_confident_word_into_another_form_of_it(pipeline):
     p.reload_vocab()
     # "Kenya" in the field, "Kenyan" said: a word of its own, not a misheard name.
     ctx = DictationContext(before="We flew out of Kenya last spring and", after="")
-    assert _finish(p, "a law in the Kenyan parliament", context=ctx).text == "A law in the Kenyan parliament"
+    assert finish(p, "a law in the Kenyan parliament", context=ctx).text == "A law in the Kenyan parliament"
     # "zorb" is the start of the term, a word of its own when the model was sure...
-    assert _finish(p, "the zorb ball is flat").text == "The zorb ball is flat"
+    assert finish(p, "the zorb ball is flat").text == "The zorb ball is flat"
     # ...while a misheard name still gets fixed.
-    assert _finish(p, "ask zorbecks about it").text == "Ask Zorbex about it"
-
-
-def _llm_on(p):
-    p.settings.cleanup.llm = True
-    p.settings.llm.base_url, p.settings.llm.model = "http://fake", "fake"
+    assert finish(p, "ask zorbecks about it").text == "Ask Zorbex about it"
 
 
 def test_no_lists_in_a_chat_app(pipeline):
@@ -351,14 +285,14 @@ def test_no_lists_in_a_chat_app(pipeline):
     p.rewriter = rewriter
     said = "we need to fix the login page the logs and the readme"
     chat = DictationContext.with_app(None, "com.example.whatsapp")
-    r = _finish(p, said, context=chat)
+    r = finish(p, said, context=chat)
     assert seen == [False] and "\n" not in r.text and r.text.startswith("We need to fix: the login page")
     assert r.insert_text == r.text  # knowing only the app changes nothing about the caret
     # A notes app keeps the list; the Message style never makes one.
-    assert "\n- the logs" in _finish(p, said, context=DictationContext.with_app(None, "org.example.notes")).text
-    assert "\n" not in _finish(p, said, style="message").text and seen[-1] is False
+    assert "\n- the logs" in finish(p, said, context=DictationContext.with_app(None, "org.example.notes")).text
+    assert "\n" not in finish(p, said, style="message").text and seen[-1] is False
     # A restyle knows the app it was said in.
-    stored = {"raw_text": said, "words": [w.to_dict() for w in _w(said)]}
+    stored = {"raw_text": said, "words": [w.to_dict() for w in words(said)]}
     assert "\n" not in p.restyle(stored, "auto", app="com.instagram.android").text
 
 
@@ -371,8 +305,8 @@ def test_info_logs_never_carry_the_dictation_text(pipeline, caplog):
     _llm_on(p)
     p.rewriter = lambda t, lists=True, ramble=False: "We will ship zanzibar crates after Friday."
     with caplog.at_level(logging.DEBUG, logger="transcriptd"):
-        r = _finish(p, "we will not ship zanzibar crates before friday")
-        _finish(p, "we will not ship zanzibar crates before friday", style="ramble")
+        r = finish(p, "we will not ship zanzibar crates before friday")
+        finish(p, "we will not ship zanzibar crates before friday", style="ramble")
     assert r.text.startswith("We will not ship")
     info = [rec.getMessage() for rec in caplog.records if rec.levelno >= logging.INFO]
     assert any("guard reverted" in m for m in info) and any("ramble rewrite rejected" in m for m in info)

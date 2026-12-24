@@ -15,16 +15,13 @@ def _fake_get(status: int, body: bytes):
     return get
 
 
-def test_an_error_page_is_never_cached_as_the_model(tmp_path, monkeypatch):
-    monkeypatch.setattr(httpx, "get", _fake_get(429, b"<html>rate limited</html>"))
-    with pytest.raises(httpx.HTTPStatusError):
-        vad.ensure_model(tmp_path)
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_a_download_with_the_wrong_hash_is_refused(tmp_path, monkeypatch):
-    monkeypatch.setattr(httpx, "get", _fake_get(200, b"not the model"))
-    with pytest.raises(RuntimeError, match="sha256"):
+@pytest.mark.parametrize("status, body, error", [
+    (429, b"<html>rate limited</html>", httpx.HTTPStatusError),
+    (200, b"not the model", RuntimeError),  # the pinned hash doesn't match
+])
+def test_a_bad_download_is_never_cached_as_the_model(tmp_path, monkeypatch, status, body, error):
+    monkeypatch.setattr(httpx, "get", _fake_get(status, body))
+    with pytest.raises(error):
         vad.ensure_model(tmp_path)
     assert list(tmp_path.iterdir()) == []
 

@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from tests.test_pipeline import pipeline  # noqa: F401  (fixture)
 from transcriptd.asr.base import TranscribeRequest, Transcript, Word
 from transcriptd.asr.ensemble import EnsembleEngine, spoken_keys
 from transcriptd.asr.registry import EngineRegistry
@@ -59,20 +58,44 @@ def test_spoken_keys():
     assert spoken_keys("$5.") == ["five"]
 
 
-def test_two_against_one_substitution_wins():
-    t = _run("the parcel arrives on thursday", "the parcel arrived on thursday", "the parcel arrived on thursday")
-    assert t.text == "the parcel arrived on thursday"
-
-
-def test_a_three_way_tie_goes_to_the_pivot():
-    t = _run("we packed the green tent", "we packed the clean tent", "we packed the queen tent")
-    assert t.text == "we packed the green tent"
-
-
-def test_a_two_way_tie_goes_to_the_pivot():
-    # Only two members active: one against one, the pivot's word stays.
-    t = _run("bring the blue folder", "bring the true folder", "")
-    assert t.text == "bring the blue folder"
+@pytest.mark.parametrize("texts, text", [
+    # Two against one: a word changed, dropped or added.
+    (("the parcel arrives on thursday", "the parcel arrived on thursday", "the parcel arrived on thursday"),
+     "the parcel arrived on thursday"),
+    (("so the train was late", "the train was late", "the train was late"), "the train was late"),
+    (("the train was late", "the train was very late", "the train was very late"), "the train was very late"),
+    # A tie goes to the pivot: three ways, or one against one when the third wrote nothing.
+    (("we packed the green tent", "we packed the clean tent", "we packed the queen tent"), "we packed the green tent"),
+    (("bring the blue folder", "bring the true folder", ""), "bring the blue folder"),
+    # No duplicate word at a region seam.
+    (("I will call the the office tomorrow", "I will call the office tomorrow", "I will call office tomorrow"),
+     "I will call the office tomorrow"),
+    # Display words come verbatim from the member that supplied them.
+    (("Okay, let's go.", "ok lets go", "Okay. Let's go!"), "Okay, let's go."),
+    (("it's the cafe", "it's the café,", "It's the café."), "it's the café,"),
+    # "hundred twenty" is shared by all three; voting the keys either side of it separately builds
+    # 223, which nobody said.
+    (("pay 123 dollars", "pay 224 dollars", "pay 233 dollars"), "pay 123 dollars"),
+    (("pay 124 dollars", "pay 123 dollars", "pay 123 dollars"), "pay 123 dollars"),
+    (("pay one hundred and twenty three dollars", "pay two hundred and twenty four dollars",
+      "pay two hundred and thirty three dollars"), "pay one hundred and twenty three dollars"),
+    # "and" between two numbers joins nothing: each is voted on its own, 2-1 each.
+    (("buy 2 and 4 more", "buy 2 and 3 more", "buy 5 and 3 more"), "buy 2 and 3 more"),
+    (("buy two and four more", "buy two and three more", "buy five and three more"), "buy two and three more"),
+    # A number region is taken whole: slot by slot, "hundred" (pivot) + "twenty" (2 votes) + "six"
+    # would read "hundred twenty six", a number nobody said.
+    (("in the year hundred and six it rained", "in the year twenty twenty six it rained", "in the year 226 it rained"),
+     "in the year hundred and six it rained"),
+    # ...in the spelling of the earliest member that has the majority's number.
+    (("we need 12 chairs", "we need twelve chairs", "we need 20 chairs"), "we need 12 chairs"),
+    (("we need 20 chairs", "we need twelve chairs", "we need 12 chairs"), "we need twelve chairs"),
+    # A Devanagari aside is kept whole: the others write fewer, different words there, and slot by
+    # slot their gaps would vote most of it away and leave a mix.
+    (("and then she said चलो अभी घर चलते हैं okay fine", "and then she said tell me okay fine",
+      "and then she said hello okay fine"), "and then she said चलो अभी घर चलते हैं okay fine"),
+])
+def test_the_vote(texts, text):
+    assert _run(*texts).text == text
 
 
 def test_an_empty_member_abstains_instead_of_voting_everything_away():
@@ -88,69 +111,6 @@ def test_an_empty_pivot_abstains_too():
     t = _run("", "do not deploy", Fake("x", fail=True))
     assert t.text == "do not deploy"
     assert _run("", "", "").words == []
-
-
-def test_number_words_everyone_agreed_on_stay_with_the_number():
-    # "hundred twenty" is shared by all three; voting the keys either side of it separately
-    # builds 223, which nobody said.
-    t = _run("pay 123 dollars", "pay 224 dollars", "pay 233 dollars")
-    assert t.text == "pay 123 dollars"
-    t = _run("pay 124 dollars", "pay 123 dollars", "pay 123 dollars")
-    assert t.text == "pay 123 dollars"
-    t = _run("pay one hundred and twenty three dollars", "pay two hundred and twenty four dollars",
-             "pay two hundred and thirty three dollars")
-    assert t.text == "pay one hundred and twenty three dollars"
-    # "and" between two numbers joins nothing: each is voted on its own, 2-1 each.
-    t = _run("buy 2 and 4 more", "buy 2 and 3 more", "buy 5 and 3 more")
-    assert t.text == "buy 2 and 3 more"
-    t = _run("buy two and four more", "buy two and three more", "buy five and three more")
-    assert t.text == "buy two and three more"
-
-
-def test_majority_deletion_and_insertion():
-    t = _run("so the train was late", "the train was late", "the train was late")
-    assert t.text == "the train was late"
-    t = _run("the train was late", "the train was very late", "the train was very late")
-    assert t.text == "the train was very late"
-
-
-def test_a_number_region_is_taken_whole_not_stitched():
-    # Slot by slot, "hundred" (pivot) + "twenty" (2 votes) + "six" would read
-    # "hundred twenty six", a number nobody said.
-    t = _run("in the year hundred and six it rained",
-             "in the year twenty twenty six it rained",
-             "in the year 226 it rained")
-    assert t.text == "in the year hundred and six it rained"
-    assert "hundred twenty six" not in t.text
-
-
-def test_a_number_region_goes_to_the_majority_span_with_its_display_form():
-    t = _run("we need 12 chairs", "we need twelve chairs", "we need 20 chairs")
-    assert t.text == "we need 12 chairs"  # pivot's spelling of the majority span
-    t = _run("we need 20 chairs", "we need twelve chairs", "we need 12 chairs")
-    assert t.text == "we need twelve chairs"  # P and W agree on twelve; P supplies it first
-
-
-def test_a_devanagari_aside_is_kept_whole():
-    # The others write fewer, different words there; slot by slot their gaps would vote most of
-    # the aside away and leave a Devanagari/English mix.
-    pivot = "and then she said चलो अभी घर चलते हैं okay fine"
-    t = _run(pivot, "and then she said tell me okay fine", "and then she said hello okay fine")
-    assert t.text == pivot
-
-
-def test_no_duplicate_word_at_a_region_seam():
-    t = _run("I will call the the office tomorrow", "I will call the office tomorrow", "I will call office tomorrow")
-    assert t.text == "I will call the office tomorrow"
-    keys = t.text.split()
-    assert all(a != b for a, b in zip(keys, keys[1:]))
-
-
-def test_display_words_come_verbatim_from_the_supplier():
-    t = _run("Okay, let's go.", "ok lets go", "Okay. Let's go!")
-    assert t.text == "Okay, let's go."  # all agree on the keys: the pivot's case and punctuation
-    t = _run("it's the cafe", "it's the café,", "It's the café.")
-    assert t.text == "it's the café,"
 
 
 def test_a_failing_member_abstains_and_all_failing_raises():
@@ -267,7 +227,7 @@ def test_registry_builds_each_profile_once_under_concurrency(tmp_path, monkeypat
     assert len(out) == 4 and sorted(built) == ["p.gguf", "q.gguf", "w.gguf"]
 
 
-def test_pipeline_carries_member_texts(pipeline):  # noqa: F811
+def test_pipeline_carries_member_texts(pipeline):
     p, reg, _ = pipeline
     reg._engines[reg.settings.default_profile] = EnsembleEngine(
         [("a", Fake("never merge before friday")), ("b", Fake("never merge before friday")),

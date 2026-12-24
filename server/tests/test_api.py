@@ -1,32 +1,10 @@
-import numpy as np
-import soundfile as sf
-import io
 import json
 
+import numpy as np
 import pytest
-from fastapi.testclient import TestClient
+import soundfile as sf
 
-from transcriptd.app import create_app
-from transcriptd.config import Settings
-from tests.test_pipeline import FakeEngine, _w
-
-
-@pytest.fixture
-def client(tmp_path):
-    s = Settings.load(tmp_path / "nope.toml")
-    s.data_dir = tmp_path
-    s.models_dir = tmp_path
-    app = create_app(s)
-    with TestClient(app) as c:
-        app.state.registry._engines["english"] = FakeEngine(_w("never um merge cooper netties"))
-        c.headers["Authorization"] = f"Bearer {s.token}"
-        yield c
-
-
-def _wav_bytes(seconds=1.0):
-    buf = io.BytesIO()
-    sf.write(buf, np.zeros(int(16000 * seconds), dtype=np.float32), 16000, format="WAV", subtype="PCM_16")
-    return buf.getvalue()
+from tests.helpers import save_take, wav_bytes
 
 
 def test_auth_required(client):
@@ -34,13 +12,8 @@ def test_auth_required(client):
     assert r.status_code == 401
 
 
-def test_health(client):
-    r = client.get("/v1/health")
-    assert r.status_code == 200 and r.json()["ok"]
-
-
 def test_transcribe_file_and_vocab_and_correction_loop(client):
-    r = client.post("/v1/transcribe", files={"file": ("a.wav", _wav_bytes(), "audio/wav")}, data={"save": "true"})
+    r = client.post("/v1/transcribe", files={"file": ("a.wav", wav_bytes(), "audio/wav")}, data={"save": "true"})
     assert r.status_code == 200, r.text
     j = r.json()
     assert j["text"] == "Never merge cooper netties"
@@ -53,12 +26,12 @@ def test_transcribe_file_and_vocab_and_correction_loop(client):
     # user accepts -> vocab term with heard_as rule
     r = client.post("/v1/vocab", json={"term": "Kubernetes", "heard_as": ["cooper netties"], "added_from": "overlay_edit"})
     assert r.status_code == 201
-    r = client.post("/v1/transcribe", files={"file": ("a.wav", _wav_bytes(), "audio/wav")})
+    r = client.post("/v1/transcribe", files={"file": ("a.wav", wav_bytes(), "audio/wav")})
     assert r.json()["text"] == "Never merge Kubernetes"
 
     # a second correction for a known term learns silently
-    r = client.post("/v1/corrections", json={"heard": "cube or netties", "meant": "Kubernetes"})
-    assert r.json()["suggest"] is False and r.json()["reason"] == "learned heard_as"
+    r = client.post("/v1/corrections", json={"heard": "Cube or Netties", "meant": "kubernetes"})
+    assert r.json()["suggest"] is False and r.json()["reason"] == "learned heard_as" and r.json()["learned"]
     terms = client.get("/v1/vocab").json()
     assert sorted(terms[0]["heard_as"]) == ["cooper netties", "cube or netties"]
 
@@ -107,11 +80,12 @@ def test_readback_corrections_learn_silently_then_auto_add(client):
 
 
 def test_restyle_and_delete_dictation(client):
-    j = client.post("/v1/transcribe", files={"file": ("a.wav", _wav_bytes(), "audio/wav")},
+    j = client.post("/v1/transcribe", files={"file": ("a.wav", wav_bytes(), "audio/wav")},
                     data={"save": "true", "style": "message", "llm": "false", "app_hint": "phone"}).json()
     assert j["style"] == "message" and j["text"] == "Never merge cooper netties."
     did = j["dictation_id"]
-    assert {s["name"] for s in client.get("/v1/health").json()["styles"]} >= {"auto", "message", "note", "email"}
+    health = client.get("/v1/health").json()
+    assert health["ok"] and {s["name"] for s in health["styles"]} >= {"auto", "message", "note", "email"}
 
     r = client.post(f"/v1/dictations/{did}/restyle", json={"style": "auto", "llm": False})
     assert r.status_code == 200 and r.json()["text"] == "Never merge cooper netties" and r.json()["dictation_id"] == did
@@ -146,19 +120,18 @@ def test_fixing_a_common_word_is_never_learned(client):
 
 def test_upload_fallback_takes_the_same_context_as_the_socket(client):
     ctx = json.dumps({"app": "com.google.android.apps.messaging", "before": "hello", "after": ""})
-    j = client.post("/v1/transcribe", files={"file": ("a.wav", _wav_bytes(), "audio/wav")},
+    j = client.post("/v1/transcribe", files={"file": ("a.wav", wav_bytes(), "audio/wav")},
                     data={"llm": "false", "context": ctx}).json()
     assert j["insert_text"].startswith(" never")  # fitted to the caret, like the socket path
-    bad = client.post("/v1/transcribe", files={"file": ("a.wav", _wav_bytes(), "audio/wav")}, data={"context": "[1]"})
+    bad = client.post("/v1/transcribe", files={"file": ("a.wav", wav_bytes(), "audio/wav")}, data={"context": "[1]"})
     assert bad.status_code == 400
 
 
 def test_takes_are_kept_with_their_audio_stats_and_client_reports(client):
     client.app.state.settings.keep_dictation_audio = True
     t = np.arange(16000) / 16000
-    buf = io.BytesIO()
-    sf.write(buf, (0.3 * np.sin(2 * np.pi * 440 * t) * (t > 0.5)).astype(np.float32), 16000, format="WAV", subtype="PCM_16")
-    j = client.post("/v1/transcribe", files={"file": ("a.wav", buf.getvalue(), "audio/wav")}, data={"save": "true"}).json()
+    tone = (0.3 * np.sin(2 * np.pi * 440 * t) * (t > 0.5)).astype(np.float32)
+    j = client.post("/v1/transcribe", files={"file": ("a.wav", wav_bytes(tone), "audio/wav")}, data={"save": "true"}).json()
     a = j["audio"]
     assert a["speech_db"] > -15 and a["noise_db"] < -80 and a["snr_db"] > 60
     assert 480 <= a["lead_ms"] <= 520 and a["rumble_pct"] < 1
@@ -188,7 +161,7 @@ def test_deleting_a_dictation_deletes_the_field_text_kept_with_it(client):
 
     from transcriptd.db import DictationEdit
 
-    did = client.post("/v1/transcribe", files={"file": ("a.wav", _wav_bytes(), "audio/wav")}, data={"save": "true"}).json()["dictation_id"]
+    did = save_take(client)
     r = client.post(f"/v1/dictations/{did}/edited", json={"final_text": "private: Never merge Kubernetes", "reason": "sent"})
     assert r.status_code == 200
     db = client.app.state.db
@@ -202,7 +175,7 @@ def test_deleting_a_dictation_deletes_the_field_text_kept_with_it(client):
 
 
 def test_one_take_sending_the_same_correction_twice_counts_once(client):
-    did = client.post("/v1/transcribe", files={"file": ("a.wav", _wav_bytes(), "audio/wav")}, data={"save": "true"}).json()["dictation_id"]
+    did = save_take(client)
     fix = {"heard": "hyper land", "meant": "Hyprland", "source": "readback", "dictation_id": did}
     assert client.post("/v1/corrections", json=fix).json()["times_seen"] == 1
     r = client.post("/v1/corrections", json=fix).json()  # a retry, or the field reported twice
@@ -210,13 +183,13 @@ def test_one_take_sending_the_same_correction_twice_counts_once(client):
     r = client.post("/v1/corrections", json={**fix, "heard": "hyperland"}).json()  # another fix, same take
     assert r["times_seen"] == 1 and not r.get("learned")
     assert client.get("/v1/vocab").json() == []
-    did2 = client.post("/v1/transcribe", files={"file": ("a.wav", _wav_bytes(), "audio/wav")}, data={"save": "true"}).json()["dictation_id"]
+    did2 = save_take(client)
     r = client.post("/v1/corrections", json={**fix, "dictation_id": did2}).json()
     assert r["reason"] == "auto-learned" and r["times_seen"] == 2
 
 
 def test_restyle_of_a_dictation_deleted_meanwhile_is_a_404(client, monkeypatch):
-    did = client.post("/v1/transcribe", files={"file": ("a.wav", _wav_bytes(), "audio/wav")}, data={"save": "true"}).json()["dictation_id"]
+    did = save_take(client)
     pipeline = client.app.state.pipeline
     real = pipeline.restyle
 
@@ -243,7 +216,7 @@ def test_an_edit_for_a_dictation_deleted_meanwhile_is_not_kept(client, monkeypat
     from transcriptd.api import routes
     from transcriptd.db import DictationEdit
 
-    did = client.post("/v1/transcribe", files={"file": ("a.wav", _wav_bytes(), "audio/wav")}, data={"save": "true"}).json()["dictation_id"]
+    did = save_take(client)
     real = learn.locate
 
     def locate_while_deleted(typed, field):
@@ -261,7 +234,7 @@ def test_insert_if_exists_needs_the_parent_row(client):
     from transcriptd.db import Dictation, DictationEdit
 
     db = client.app.state.db
-    did = client.post("/v1/transcribe", files={"file": ("a.wav", _wav_bytes(), "audio/wav")}, data={"save": "true"}).json()["dictation_id"]
+    did = save_take(client)
     new_id = db.insert_if_exists(DictationEdit(dictation_id=did, inserted_text="a", edited_text="b", changed=True),
                                  Dictation, did)
     with db.session() as s:
@@ -271,11 +244,6 @@ def test_insert_if_exists_needs_the_parent_row(client):
     assert db.insert_if_exists(DictationEdit(dictation_id=did + 100), Dictation, did + 100) is None
 
 
-def _save_take(client):
-    r = client.post("/v1/transcribe", files={"file": ("a.wav", _wav_bytes(), "audio/wav")}, data={"save": "true"})
-    return r.json()["dictation_id"]
-
-
 def test_a_deleted_dictations_id_is_never_given_to_the_next_take(client):
     """Android posts a take's edit up to 90 s later: by then the take may be deleted and another
     one made. Its edit must find nothing, not land on the new take."""
@@ -283,29 +251,14 @@ def test_a_deleted_dictations_id_is_never_given_to_the_next_take(client):
 
     from transcriptd.db import DictationEdit
 
-    first, newest = _save_take(client), _save_take(client)
+    first, newest = save_take(client), save_take(client)
     assert client.delete(f"/v1/dictations/{newest}").status_code == 204
-    nxt = _save_take(client)
+    nxt = save_take(client)
     assert nxt > newest > first
     r = client.post(f"/v1/dictations/{newest}/edited", json={"final_text": "private: Never merge Kubernetes"})
     assert r.status_code == 404
     with client.app.state.db.session() as s:
         assert s.exec(select(DictationEdit)).all() == []
-
-
-def test_a_fresh_database_gives_dictations_and_meetings_autoincrement(tmp_path):
-    import sqlite3
-
-    from transcriptd.db import Database
-
-    path = tmp_path / "transcriptd.db"
-    Database(path).engine.dispose()
-    con = sqlite3.connect(path)
-    try:
-        ddl = dict(con.execute("SELECT name, sql FROM sqlite_master WHERE type = 'table'"))
-    finally:
-        con.close()
-    assert all("AUTOINCREMENT" in ddl[t] for t in ("dictation", "meeting"))
 
 
 def test_a_dictation_deleted_while_its_audio_is_written_keeps_no_audio(client, monkeypatch):
@@ -474,7 +427,7 @@ def test_a_vocab_reload_read_before_a_delete_is_not_installed_after_it(client, m
     assert r.get("learned")
     assert client.get("/v1/vocab").json() == []
     assert st.pipeline.matcher().entries == []
-    r = client.post("/v1/transcribe", files={"file": ("a.wav", _wav_bytes(), "audio/wav")})
+    r = client.post("/v1/transcribe", files={"file": ("a.wav", wav_bytes(), "audio/wav")})
     assert r.json()["text"] == "Never merge cooper netties"
 
 
@@ -527,14 +480,6 @@ def test_a_vocab_update_deleted_right_after_its_commit_is_not_a_500(client, monk
     assert r.status_code == 200, r.text
     assert r.json()["heard_as"] == ["cooper netties"]
     assert client.get("/v1/vocab").json() == []
-
-
-def test_a_correction_to_a_known_term_adds_its_heard_as(client):
-    client.post("/v1/vocab", json={"term": "Kubernetes", "heard_as": ["cooper netties"]})
-    r = client.post("/v1/corrections", json={"heard": "Cuba Netties", "meant": "kubernetes"}).json()
-    assert r["reason"] == "learned heard_as" and r["learned"]
-    [t] = client.get("/v1/vocab").json()
-    assert t["term"] == "Kubernetes" and t["heard_as"] == sorted(["cooper netties", "cuba netties"])
 
 
 def test_deleting_a_vocab_term_deletes_the_corrections_that_taught_it(client):

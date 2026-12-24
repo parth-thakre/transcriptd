@@ -1,5 +1,4 @@
 import pytest
-from tests.test_api import client  # noqa: F401  (fixture)
 
 from transcriptd import tailnet
 from transcriptd.api import deps

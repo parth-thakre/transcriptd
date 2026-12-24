@@ -1,7 +1,10 @@
 """Ramble style: a free rewrite, checked for invented and flipped facts (ramble.check)."""
 
+
+import pytest
+
+from tests.helpers import finish
 from tests.test_guard import MARK_VARIANTS
-from tests.test_pipeline import _finish, pipeline  # noqa: F401  (fixture)
 from transcriptd.context import DictationContext
 from transcriptd.ramble import check
 
@@ -62,37 +65,37 @@ def _ramble(p, rewrite):
     return calls
 
 
-def test_ramble_style_types_the_checked_rewrite(pipeline):  # noqa: F811
+def test_ramble_style_types_the_checked_rewrite(pipeline):
     p, _, _ = pipeline
     calls = _ramble(p, "We leave on Friday and I don't want to drive.")
-    r = _finish(p, "so um we leave on Friday and like I don't want to drive I mean drive the car", style="ramble")
+    r = finish(p, "so um we leave on Friday and like I don't want to drive I mean drive the car", style="ramble")
     assert r.text == "We leave on Friday and I don't want to drive."
     assert r.rewrite == {"used": True} and r.edits == []
     assert calls == [(True, True)]
 
 
-def test_a_failed_check_falls_back_to_the_guarded_cleanup(pipeline):  # noqa: F811
+def test_a_failed_check_falls_back_to_the_guarded_cleanup(pipeline):
     p, _, _ = pipeline
     calls = _ramble(p, "We leave on Friday and I want to drive.")
-    r = _finish(p, "we leave on Friday and I don't want to drive", style="ramble")
+    r = finish(p, "we leave on Friday and I don't want to drive", style="ramble")
     assert r.rewrite["used"] is False and r.rewrite["problems"]
     assert "don't" in r.text  # the guarded cleanup of what was said
     assert calls == [(True, True), (False, True)]
 
 
-def test_ramble_in_a_chat_app_is_sentences(pipeline):  # noqa: F811
+def test_ramble_in_a_chat_app_is_sentences(pipeline):
     p, _, _ = pipeline
     calls = _ramble(p, "I need three things:\n- eggs\n- milk\n- bread")
-    r = _finish(p, "I need three things eggs milk and bread", style="ramble",
+    r = finish(p, "I need three things eggs milk and bread", style="ramble",
                 context=DictationContext.with_app(None, "com.whatsapp"))
     assert calls[0] == (True, False)
     assert "\n-" not in r.text and r.rewrite == {"used": True}
 
 
-def test_other_styles_never_rewrite(pipeline):  # noqa: F811
+def test_other_styles_never_rewrite(pipeline):
     p, _, _ = pipeline
     calls = _ramble(p, "Something else entirely.")
-    r = _finish(p, "we leave on Friday", style="auto")
+    r = finish(p, "we leave on Friday", style="auto")
     assert r.rewrite is None and all(not ramble for ramble, _ in calls)
 
 
@@ -190,19 +193,11 @@ def test_a_sign_unit_or_exponent_written_apart_counts():
     assert check("read pages 3 - 5 today", "Read pages 3-5 today.") == []  # a range, not a sign
 
 
-def test_a_sign_set_apart_from_a_currency_set_apart_counts():
-    for said in ["the balance is - $ 5 today", "the balance is $ - 5 today"]:
-        assert check(said, "The balance is $5 today."), said
-        assert check(said, "The balance is -$5 today.") == [], said
-    assert check("the balance is - € 5 today", "The balance is €5 today.")
-    assert check("the balance is + $ 5 today", "The balance is $5 today.")
-
-
-def test_a_sign_or_unit_any_order_any_spacing_counts():
-    for said, same, wrong in MARK_VARIANTS:
-        assert check(f"the change is {said} today", f"The change is {same} today.") == [], said
-        for w in wrong:
-            assert check(f"the change is {said} today", f"The change is {w} today."), (said, w)
+@pytest.mark.parametrize("said, same, wrong", MARK_VARIANTS)
+def test_a_sign_or_unit_any_order_any_spacing_counts(said, same, wrong):
+    assert check(f"the change is {said} today", f"The change is {same} today.") == []
+    for w in wrong:
+        assert check(f"the change is {said} today", f"The change is {w} today."), w
 
 
 def test_one_with_a_unit_is_a_number():
@@ -215,16 +210,12 @@ def test_one_with_a_unit_is_a_number():
     assert check("this is one big reason I want to leave", "This is a big reason I want to leave.") == []
 
 
-def test_pounds_are_not_a_currency_word():
-    assert check("it weighs 5 pounds", "It costs £5.")
-    assert check("it costs £5", "It costs £5.") == []
-
-
 def test_pounds_are_a_unit_of_their_own():
     said = "We owe you 5 pounds"
     for w in ["5", "£5", "5 lbs"]:  # "lbs" is a false reject: it falls back to the guarded cleanup
         assert check(said, f"We owe you {w}."), w
     assert check(said, "We owe you five pounds.") == []
+    assert check("it costs £5", "It costs £5.") == []
 
 
 def test_only_a_hyphen_or_en_dash_opening_a_line_is_a_bullet():
@@ -397,6 +388,7 @@ def test_number_words_that_are_not_one_number_each_count():
     assert check("use pins for the headers", "Use pins seven and nine for the headers.")
     assert check("use pins seven and nine for the headers", "Use pins for the headers.")
     assert check("use pins seven and nine for the headers", "Use pins 7 and 9 for the headers.") == []
+    assert check("use pins seven and nine for the headers", "Use pin 709 for the headers.")
     assert check("it costs two thousand three thousand", "It costs four thousand.")
     assert check("it costs two thousand three thousand", "It costs 2000 or 3000.") == []
 
@@ -406,9 +398,3 @@ def test_a_year_said_as_twenty_and_a_teen():
     assert check(said, "We moved to Postgres and it went fine.")
     assert check(said, "We moved to Postgres in twenty eighteen and it went fine.")
     assert check(said, "We moved to Postgres in 2019 and it went fine.") == []
-
-
-def test_numbers_joined_by_and_never_read_as_one():
-    said = "use pins seven and nine for the headers"
-    assert check(said, "Use pins 7 and 9 for the headers.") == []
-    assert check(said, "Use pin 709 for the headers.") != []

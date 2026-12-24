@@ -162,65 +162,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unchanged_paste_inside_longer_text() {
-        let pasted = "deploy it to cooper netties on friday";
-        let current = "Hi team. Deploy it to cooper netties on Friday. Thanks!";
-        assert_eq!(observe(pasted, current), Observation::Unchanged);
-    }
-
-    #[test]
-    fn substitution_is_a_correction() {
-        let pasted = "deploy it to cooper netties on friday";
-        let current = "Hi team. Deploy it to Kubernetes on Friday. Thanks!";
-        match observe(pasted, current) {
-            Observation::Edited { corrections } => {
-                assert_eq!(corrections, vec![CorrectionPair { heard: "cooper netties".into(), meant: "Kubernetes".into() }]);
-            }
-            other => panic!("{other:?}"),
+    fn unedited_pastes_are_unchanged() {
+        for (pasted, current) in [
+            // Inside longer text, differing only in case and punctuation.
+            ("deploy it to cooper netties on friday", "Hi team. Deploy it to cooper netties on Friday. Thanks!"),
+            // The user wrote on after it: not a correction.
+            ("send the report", "send the report tomorrow morning please"),
+        ] {
+            assert_eq!(observe(pasted, current), Observation::Unchanged, "{current}");
         }
     }
 
     #[test]
-    fn name_fix_single_word() {
-        let pasted = "ask mark about the api";
-        let current = "ask Marc about the API";
-        match observe(pasted, current) {
-            Observation::Edited { corrections } => {
-                assert_eq!(corrections, vec![CorrectionPair { heard: "mark".into(), meant: "Marc".into() }]);
-            }
-            other => panic!("{other:?}"),
+    fn substitutions_are_corrections() {
+        for (pasted, current, heard, meant) in [
+            ("deploy it to cooper netties on friday", "Hi team. Deploy it to Kubernetes on Friday. Thanks!", "cooper netties", "Kubernetes"),
+            ("ask mark about the api", "ask Marc about the API", "mark", "Marc"),
+            ("कल की meeting में हमने decide किया", "कल की मीटिंग में हमने decide किया", "meeting", "मीटिंग"),
+        ] {
+            let corrections = vec![CorrectionPair { heard: heard.into(), meant: meant.into() }];
+            assert_eq!(observe(pasted, current), Observation::Edited { corrections });
         }
-    }
-
-    #[test]
-    fn user_appending_more_text_is_not_a_correction() {
-        let pasted = "send the report";
-        let current = "send the report tomorrow morning please";
-        assert_eq!(observe(pasted, current), Observation::Unchanged);
     }
 
     #[test]
     fn deleted_paste_is_gone() {
         assert_eq!(observe("send the report", "something else entirely here"), Observation::Gone);
         assert_eq!(observe("send the report", ""), Observation::Gone);
-    }
-
-    #[test]
-    fn punctuation_and_case_only_changes_are_ignored() {
-        let pasted = "never merge this before friday";
-        let current = "Never merge this before Friday.";
-        assert_eq!(observe(pasted, current), Observation::Unchanged);
-    }
-
-    #[test]
-    fn devanagari_correction() {
-        let pasted = "कल की meeting में हमने decide किया";
-        let current = "कल की मीटिंग में हमने decide किया";
-        match observe(pasted, current) {
-            Observation::Edited { corrections } => {
-                assert_eq!(corrections, vec![CorrectionPair { heard: "meeting".into(), meant: "मीटिंग".into() }]);
-            }
-            other => panic!("{other:?}"),
-        }
     }
 }

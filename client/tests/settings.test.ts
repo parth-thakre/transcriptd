@@ -2,16 +2,20 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { defaultSettings, SettingsStore, toAgentConfig, validateSettings } from '../src/main/settings'
+import type { Settings } from '../src/shared/types'
 
 const clientRoot = new URL('..', import.meta.url).pathname
 
 describe('settings', () => {
   test('maps desktop settings onto Rust fields', () => {
-    const mapped = toAgentConfig(defaultSettings)
-    expect(mapped.server_url).toBe(defaultSettings.serverUrl)
-    expect(mapped.correction_hotkey).toBe(defaultSettings.correctionHotkey)
-    expect(mapped.inject.restore_delay_ms).toBe(400)
-    expect(mapped.partials).toBe(false)
+    const settings: Settings = { ...defaultSettings, token: 'secret', profile: 'multilingual', hotkeyMode: 'toggle',
+      micDevice: 'mic', loopbackDevice: 'speakers', showPartials: true }
+    expect(toAgentConfig(settings)).toEqual({
+      server_url: 'http://127.0.0.1:7411', token: 'secret', profile: 'multilingual', language: null,
+      hotkey: 'ctrl+alt+space', correction_hotkey: 'ctrl+alt+shift+v', hotkey_mode: 'toggle', auto_inject: true,
+      inject: { method: 'clipboard', paste_chord: null, restore_clipboard: true, restore_delay_ms: 400, trailing_space: true },
+      mic_device: 'mic', loopback_device: 'speakers', partials: true,
+    })
   })
   test('rejects non-HTTP servers and invalid settings', () => {
     expect(() => validateSettings({ ...defaultSettings, serverUrl: 'file:///etc/passwd' })).toThrow()

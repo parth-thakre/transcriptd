@@ -16,14 +16,14 @@ import pytest
 import soundfile as sf
 from starlette.websockets import WebSocketDisconnect
 
-from tests.test_api import _wav_bytes, client  # noqa: F401  (fixture)
+from tests.helpers import FakeEngine, wav_bytes, words
 from transcriptd import cli
 from transcriptd.api import deps, dictate, routes
 from transcriptd.api.dictate import _close_partials, _partial
 from transcriptd.config import Settings, _ensure_token
 
 
-def _ws_close_code(client, url, **kw) -> int:  # noqa: F811
+def _ws_close_code(client, url, **kw) -> int:
     with pytest.raises(WebSocketDisconnect) as exc, client.websocket_connect(url, **kw) as ws:
         ws.receive_json()
     return exc.value.code
@@ -40,7 +40,7 @@ def _dictate_once(ws):
 # -- WebSocket tickets --------------------------------------------------------------------
 
 
-def test_a_ws_ticket_opens_one_socket_once(client):  # noqa: F811
+def test_a_ws_ticket_opens_one_socket_once(client):
     j = client.post("/v1/ws-ticket").json()
     assert j["expires_in"] == 60 and len(j["ticket"]) >= 32
     client.headers.pop("Authorization")
@@ -73,7 +73,7 @@ def test_ws_ticket_store_stays_bounded():
     assert not store.redeem(issued[0]) and store.redeem(issued[-1])
 
 
-def test_the_token_in_the_ws_url_still_works_for_older_clients(client):  # noqa: F811
+def test_the_token_in_the_ws_url_still_works_for_older_clients(client):
     token = client.headers.pop("Authorization")[7:]
     with client.websocket_connect(f"/v1/dictate?token={token}") as ws:
         assert _dictate_once(ws)["type"] == "final"
@@ -82,32 +82,38 @@ def test_the_token_in_the_ws_url_still_works_for_older_clients(client):  # noqa:
 # -- tailnet identity must not be usable cross-site --------------------------------------
 
 
-def test_same_origin():
-    assert deps.same_origin(None, "testserver")
-    assert deps.same_origin("http://testserver", "testserver")
-    assert deps.same_origin("https://box.example.ts.net", "box.example.ts.net:443", "https")
-    assert deps.same_origin("https://box.example.ts.net", "box.example.ts.net", "https")
-    assert deps.same_origin("https://box.example.ts.net", "box.example.ts.net", "wss")
+TS = "box.example.ts.net"
+
+
+@pytest.mark.parametrize("origin, host, scheme, ok", [
+    (None, "testserver", "http", True),
+    ("http://testserver", "testserver", "http", True),
+    (f"https://{TS}", f"{TS}:443", "https", True),
+    (f"https://{TS}", TS, "wss", True),
     # A Host without a port means the port of the scheme the request came in on, not the Origin's.
-    assert not deps.same_origin("https://box.example.ts.net", "box.example.ts.net", "http")
-    assert not deps.same_origin("http://box.example.ts.net", "box.example.ts.net", "https")
-    assert deps.same_origin("https://box.example.ts.net:7443", "BOX.example.ts.net:7443", "https")
-    assert deps.same_origin("https://box.example.ts.net:7443", "box.example.ts.net:7443", "wss")
-    assert deps.same_origin("http://100.64.0.1:7411", "100.64.0.1:7411", "ws")
+    (f"https://{TS}", TS, "https", True),
+    (f"https://{TS}", TS, "http", False),
+    (f"http://{TS}", TS, "https", False),
+    (f"https://{TS}:7443", "BOX.example.ts.net:7443", "https", True),
+    (f"https://{TS}:7443", f"{TS}:7443", "wss", True),
+    ("http://100.64.0.1:7411", "100.64.0.1:7411", "http", True),
+    ("http://100.64.0.1:7411", "100.64.0.1:7411", "ws", True),
     # Same host and port but another scheme is another origin, explicit port or not.
-    assert not deps.same_origin("http://box.example.ts.net:7443", "box.example.ts.net:7443", "https")
-    assert not deps.same_origin("http://box.example.ts.net:7443", "box.example.ts.net:7443", "wss")
-    assert not deps.same_origin("https://100.64.0.1:7411", "100.64.0.1:7411", "http")
-    assert not deps.same_origin("https://100.64.0.1:7411", "100.64.0.1:7411", "ws")
-    assert not deps.same_origin("https://box.example.ts.net", "box.example.ts.net:443")
-    assert deps.same_origin("http://100.64.0.1:7411", "100.64.0.1:7411")
-    assert not deps.same_origin("http://100.64.0.1:7412", "100.64.0.1:7411")
-    assert not deps.same_origin("https://evil.example", "box.example.ts.net")
-    assert not deps.same_origin("http://box.example.ts.net", "box.example.ts.net:443")
-    assert not deps.same_origin("null", "testserver")
-    assert not deps.same_origin("file://", "testserver")
-    assert not deps.same_origin("http://testserver", None)
-    assert not deps.same_origin("http://testserver:99999", "testserver")
+    (f"http://{TS}:7443", f"{TS}:7443", "https", False),
+    (f"http://{TS}:7443", f"{TS}:7443", "wss", False),
+    ("https://100.64.0.1:7411", "100.64.0.1:7411", "http", False),
+    ("https://100.64.0.1:7411", "100.64.0.1:7411", "ws", False),
+    (f"https://{TS}", f"{TS}:443", "http", False),
+    ("http://100.64.0.1:7412", "100.64.0.1:7411", "http", False),
+    ("https://evil.example", TS, "https", False),
+    (f"http://{TS}", f"{TS}:443", "http", False),
+    ("null", "testserver", "http", False),
+    ("file://", "testserver", "http", False),
+    ("http://testserver", None, "http", False),
+    ("http://testserver:99999", "testserver", "http", False),
+])
+def test_same_origin(origin, host, scheme, ok):
+    assert deps.same_origin(origin, host, scheme) is ok
 
 
 def test_host_allowed():
@@ -121,7 +127,7 @@ def test_host_allowed():
 
 
 @pytest.fixture
-def tailnet_client(client, monkeypatch):  # noqa: F811
+def tailnet_client(client, monkeypatch):
     monkeypatch.setattr(deps.tailnet, "trusted", lambda ip, users: True)
     client.app.state.settings.tailnet_auth = True
     client.app.state.settings.allowed_hosts = ["testserver"]  # the TestClient's Host
@@ -132,7 +138,7 @@ def tailnet_client(client, monkeypatch):  # noqa: F811
 def test_tailnet_identity_refuses_dns_rebinding(tailnet_client):
     """A page on evil.example whose name now resolves to the server: same "origin" as far as
     Origin vs Host go, but the Host is a name that isn't ours."""
-    client, token = tailnet_client  # noqa: F811
+    client, token = tailnet_client
     client.app.state.settings.allowed_hosts = []
     rebound = {"Host": "evil.example:17499", "Origin": "http://evil.example:17499"}
     assert client.post("/v1/ws-ticket", headers=rebound).status_code == 403
@@ -154,7 +160,7 @@ def test_tailnet_identity_refuses_dns_rebinding(tailnet_client):
 
 
 def test_tailnet_identity_refuses_other_sites(tailnet_client):
-    client, token = tailnet_client  # noqa: F811
+    client, token = tailnet_client
     body = {"term": "Hyprland"}
     assert client.post("/v1/vocab", json=body).status_code == 201  # no Origin: an app, not a page
     assert client.post("/v1/vocab", json=body, headers={"Origin": "http://testserver"}).status_code == 201
@@ -171,7 +177,7 @@ def test_tailnet_identity_refuses_other_sites(tailnet_client):
 
 
 def test_tailnet_identity_refuses_other_sites_websockets(tailnet_client):
-    client, token = tailnet_client  # noqa: F811
+    client, token = tailnet_client
     evil = {"Origin": "https://evil.example"}
     assert _ws_close_code(client, "/v1/dictate", headers=evil) == 1008
     mid = client.post("/v1/meetings", json={}).json()["id"]
@@ -186,12 +192,12 @@ def test_tailnet_identity_refuses_other_sites_websockets(tailnet_client):
 # -- limits -------------------------------------------------------------------------------
 
 
-def test_oversized_uploads_are_refused(client):  # noqa: F811
+def test_oversized_uploads_are_refused(client):
     client.app.state.settings.max_upload_mb = 16 / 1024  # 16 KB; a 1 s take is ~32 KB
-    r = client.post("/v1/transcribe", files={"file": ("a.wav", _wav_bytes(), "audio/wav")})
+    r = client.post("/v1/transcribe", files={"file": ("a.wav", wav_bytes(), "audio/wav")})
     assert r.status_code == 413
     # Without a Content-Length (chunked): refused once the bytes received pass the limit.
-    data = _wav_bytes()
+    data = wav_bytes()
 
     def chunks():
         for i in range(0, len(data), 4096):
@@ -199,10 +205,10 @@ def test_oversized_uploads_are_refused(client):  # noqa: F811
 
     r = client.post("/v1/vocab/import", content=chunks(), headers={"Content-Type": "application/json"})
     assert r.status_code == 413
-    assert client.post("/v1/transcribe", files={"file": ("a.wav", _wav_bytes(0.2), "audio/wav")}).status_code == 200
+    assert client.post("/v1/transcribe", files={"file": ("a.wav", wav_bytes(0.2), "audio/wav")}).status_code == 200
 
 
-def test_a_take_longer_than_the_limit_is_refused(client):  # noqa: F811
+def test_a_take_longer_than_the_limit_is_refused(client):
     client.app.state.settings.max_dictation_seconds = 1
     with client.websocket_connect("/v1/dictate") as ws:
         ws.send_text(json.dumps({"type": "start", "profile": "english"}))
@@ -212,13 +218,9 @@ def test_a_take_longer_than_the_limit_is_refused(client):  # noqa: F811
         assert ws.receive_json() == {"type": "error", "message": "utterance too long"}
 
 
-def test_transcribe_uploads_longer_than_a_take_are_refused(client):  # noqa: F811
-    import io
-
-    import soundfile as sf
-
+def test_transcribe_uploads_longer_than_a_take_are_refused(client):
     client.app.state.settings.max_dictation_seconds = 2
-    r = client.post("/v1/transcribe", files={"file": ("a.wav", _wav_bytes(3), "audio/wav")})
+    r = client.post("/v1/transcribe", files={"file": ("a.wav", wav_bytes(3), "audio/wav")})
     assert r.status_code == 413
     # FLAC squeezes silence to almost nothing: the length, not the size, is what's bounded.
     buf = io.BytesIO()
@@ -226,7 +228,7 @@ def test_transcribe_uploads_longer_than_a_take_are_refused(client):  # noqa: F81
     assert len(buf.getvalue()) < 100_000
     r = client.post("/v1/transcribe", files={"file": ("a.flac", buf.getvalue(), "audio/flac")})
     assert r.status_code == 413
-    assert client.post("/v1/transcribe", files={"file": ("a.wav", _wav_bytes(1.5), "audio/wav")}).status_code == 200
+    assert client.post("/v1/transcribe", files={"file": ("a.wav", wav_bytes(1.5), "audio/wav")}).status_code == 200
     stereo = io.BytesIO()
     sf.write(stereo, np.full((44100, 2), 0.25, dtype=np.float32), 44100, format="WAV")
     pcm = routes.decode_upload(stereo.getvalue(), 2)  # mixed to mono, resampled to 16 kHz
@@ -334,7 +336,7 @@ def test_a_partials_close_queued_behind_busy_workers_still_runs_if_the_handler_i
     asyncio.run(run())
 
 
-def test_a_dropped_socket_waits_for_the_feed_before_closing_partials(client, monkeypatch):  # noqa: F811
+def test_a_dropped_socket_waits_for_the_feed_before_closing_partials(client, monkeypatch):
     s = _BlockingStream()
     monkeypatch.setattr(dictate, "_open_partials", lambda st, name, language: s)
     with client.websocket_connect("/v1/dictate") as ws:
@@ -391,7 +393,7 @@ async def _until(cond, timeout=5.0):
     raise AssertionError("timed out")
 
 
-def test_a_partials_stream_is_closed_exactly_once(client, monkeypatch):  # noqa: F811
+def test_a_partials_stream_is_closed_exactly_once(client, monkeypatch):
     """Each close resets the native stream and releases its engine's lock: a second close would
     release the lock the next take holds. Normal end, a cancel while end waits for the feed, a
     disconnect mid-feed, and a cancel while the stream is opening each close it once."""
@@ -474,10 +476,8 @@ def test_a_partials_stream_is_closed_exactly_once(client, monkeypatch):  # noqa:
 
 
 def test_decoding_an_upload_holds_about_the_16k_result_in_memory():
-    import io
     import tracemalloc
 
-    import soundfile as sf
     import soxr
 
     rate, seconds = 192_000, 20
@@ -572,7 +572,6 @@ def test_the_token_file_is_owner_only_from_the_start(tmp_path):
 def test_the_data_dir_database_and_audio_are_owner_only(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    from tests.test_pipeline import FakeEngine, _w
     from transcriptd.app import create_app
 
     data = tmp_path / "data"
@@ -588,15 +587,13 @@ def test_the_data_dir_database_and_audio_are_owner_only(tmp_path, monkeypatch):
         s.keep_dictation_audio = True
         app = create_app(s)
         with TestClient(app) as c:
-            app.state.registry._engines["english"] = FakeEngine(_w("never merge"))
+            app.state.registry._engines["english"] = FakeEngine(words("never merge"))
             c.headers["Authorization"] = f"Bearer {s.token}"
-            r = c.post("/v1/transcribe", files={"file": ("a.wav", _wav_bytes(), "audio/wav")}, data={"save": "true"})
+            r = c.post("/v1/transcribe", files={"file": ("a.wav", wav_bytes(), "audio/wav")}, data={"save": "true"})
             did = r.json()["dictation_id"]
             mid = c.post("/v1/meetings", json={}).json()["id"]
-            stereo = io.BytesIO()
-            sf.write(stereo, np.zeros((16000, 2), dtype=np.float32), 16000, format="WAV", subtype="PCM_16")
             assert c.post(f"/v1/meetings/{mid}/audio?process=false",
-                          files={"file": ("m.wav", stereo.getvalue(), "audio/wav")}).status_code == 200
+                          files={"file": ("m.wav", wav_bytes(np.zeros((16000, 2), dtype=np.float32)), "audio/wav")}).status_code == 200
             def mode(p):
                 return stat.S_IMODE(p.stat().st_mode)
             assert mode(data) == 0o700

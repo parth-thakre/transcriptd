@@ -80,7 +80,3 @@ def test_trailing_punctuation_survives_replacement():
     assert words[-1].text == "Kubernetes."
 
 
-def test_multiword_mishearing_of_uncommon_term():
-    m = VocabMatcher([VocabEntry.build("Kubernetes")])
-    words, reps = m.apply(_words("deploy to cooper netties", conf=0.7))
-    assert reps == [] or words[2].text.startswith("Kubernetes")

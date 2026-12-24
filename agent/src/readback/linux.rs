@@ -356,18 +356,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "requires a live graphical desktop and AT-SPI bus"]
-    fn readback_live() -> Result<()> {
-        let mut backend = AtspiReadback::new()?;
-        match backend.focused_text()? {
-            Some(field) => println!("app={:?} control_id={} text={:?} caret={:?}",
-                field.app, field.control_id, field.text.chars().take(120).collect::<String>(), field.caret),
-            None => println!("readback: None (no focused editable AT-SPI Text control)"),
-        }
-        Ok(())
-    }
-
-    #[test]
     fn insert_units_per_toolkit() {
         // "é" is 1 char, 2 UTF-8 bytes, 1 UTF-16 unit; the emoji is 1 char, 4 bytes, 2 units.
         let text = "café \u{1F600} ";

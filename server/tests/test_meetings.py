@@ -1,21 +1,17 @@
-import io
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
 import soundfile as sf
-from fastapi.testclient import TestClient
 
-from transcriptd.app import create_app
-from transcriptd.config import Settings
+from tests.conftest import MODELS
+from tests.helpers import FakeEngine, wav_bytes, words
 from transcriptd.segmenter import StreamSegmenter
 from transcriptd.vad import SileroVAD, ensure_model
-from tests.test_pipeline import FakeEngine, _w
 
-MODELS = __import__("pathlib").Path(__file__).resolve().parents[1] / "models"
-
-
-FIXTURES = __import__("pathlib").Path(__file__).resolve().parent / "fixtures"
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+SILENT_WAV = wav_bytes(np.zeros((16000, 2), dtype=np.float32))
 
 
 def _speech_with_gaps():
@@ -52,15 +48,33 @@ def test_segmenter_splits_on_silence(vad):
 
 
 @pytest.fixture
-def client(tmp_path):
-    s = Settings.load(tmp_path / "nope.toml")
-    s.data_dir = tmp_path
-    s.models_dir = MODELS
-    app = create_app(s)
-    with TestClient(app) as c:
-        app.state.registry._engines["english"] = FakeEngine(_w("we will not ship before friday"))
-        c.headers["Authorization"] = f"Bearer {s.token}"
-        yield c
+def client(client):
+    client.app.state.registry._engines["english"] = FakeEngine(words("we will not ship before friday"))
+    return client
+
+
+def _create(client) -> int:
+    return client.post("/v1/meetings", json={}).json()["id"]
+
+
+def _speech_wav():
+    """5 s of speech from "me", silence from "them"."""
+    pcm = _speech_with_gaps()[: 16000 * 5]
+    return wav_bytes(np.stack([pcm, np.zeros_like(pcm)], axis=1))
+
+
+def _stream_speech(ws) -> list[dict]:
+    """Stream the same take live and end it; the server's messages up to "ended"."""
+    pcm = _speech_with_gaps()[: 16000 * 5]
+    stereo = np.zeros(len(pcm) * 2, dtype="<i2")
+    stereo[0::2] = (pcm * 32767).astype("<i2")
+    for i in range(0, len(stereo), 640):
+        ws.send_bytes(stereo[i : i + 640].tobytes())
+    ws.send_text(json.dumps({"type": "end"}))
+    got = [ws.receive_json()]
+    while got[-1]["type"] != "ended":
+        got.append(ws.receive_json())
+    return got
 
 
 def test_meeting_lifecycle_stream_and_upload(client):
@@ -68,19 +82,8 @@ def test_meeting_lifecycle_stream_and_upload(client):
     assert m["status"] == "recording"
     mid = m["id"]
 
-    pcm = _speech_with_gaps()[: 16000 * 5]
-    stereo = np.zeros(len(pcm) * 2, dtype="<i2")
-    stereo[0::2] = (pcm * 32767).astype("<i2")  # me talks, them silent
     with client.websocket_connect(f"/v1/meetings/{mid}/stream?token={client.app.state.settings.token}") as ws:
-        for i in range(0, len(stereo), 640):
-            ws.send_bytes(stereo[i : i + 640].tobytes())
-        ws.send_text(json.dumps({"type": "end"}))
-        got = []
-        while True:
-            j = ws.receive_json()
-            got.append(j)
-            if j["type"] == "ended":
-                break
+        got = _stream_speech(ws)
     segs = [g for g in got if g["type"] == "segment"]
     assert segs and all(s["channel"] == "me" for s in segs)
     assert segs[0]["text"] == "We will not ship before friday"
@@ -90,9 +93,7 @@ def test_meeting_lifecycle_stream_and_upload(client):
     assert all(not s["final"] for s in detail["segments"])
 
     # Upload the "backup" WAV: final pass replaces live segments.
-    buf = io.BytesIO()
-    sf.write(buf, np.stack([pcm, np.zeros_like(pcm)], axis=1), 16000, format="WAV", subtype="PCM_16")
-    r = client.post(f"/v1/meetings/{mid}/audio", files={"file": ("m.wav", buf.getvalue(), "audio/wav")})
+    r = client.post(f"/v1/meetings/{mid}/audio", files={"file": ("m.wav", _speech_wav(), "audio/wav")})
     assert r.status_code == 200
     detail = client.get(f"/v1/meetings/{mid}").json()
     assert detail["status"] == "done"
@@ -110,28 +111,22 @@ def test_meeting_lifecycle_stream_and_upload(client):
     assert client.delete(f"/v1/meetings/{mid}").status_code == 204
 
 
-def _stereo_wav(seconds=1.0):
-    buf = io.BytesIO()
-    sf.write(buf, np.zeros((int(16000 * seconds), 2), dtype=np.float32), 16000, format="WAV", subtype="PCM_16")
-    return buf.getvalue()
-
-
 def test_meeting_uploads_and_the_processing_queue_are_bounded(client):
     st = client.app.state
-    mid = client.post("/v1/meetings", json={}).json()["id"]
+    mid = _create(client)
     wav = st.settings.data_dir / "meetings" / f"{mid}.wav"
 
     st.settings.max_meeting_upload_mb = 32 / 1024  # 32 KB; 1 s of stereo is ~64 KB
-    r = client.post(f"/v1/meetings/{mid}/audio", files={"file": ("m.wav", _stereo_wav(), "audio/wav")})
+    r = client.post(f"/v1/meetings/{mid}/audio", files={"file": ("m.wav", SILENT_WAV, "audio/wav")})
     assert r.status_code == 413 and not wav.exists()
     assert len(st.meeting_jobs) == 0  # the refused upload gave its queue slot back
     st.settings.max_meeting_upload_mb = 500
 
     st.settings.max_queued_meetings = 1
     st.meeting_jobs.claim(9999, 1)  # another meeting is being processed
-    r = client.post(f"/v1/meetings/{mid}/audio", files={"file": ("m.wav", _stereo_wav(), "audio/wav")})
+    r = client.post(f"/v1/meetings/{mid}/audio", files={"file": ("m.wav", SILENT_WAV, "audio/wav")})
     assert r.status_code == 429 and r.headers["retry-after"] == "60" and not wav.exists()
-    r = client.post(f"/v1/meetings/{mid}/audio?process=false", files={"file": ("m.wav", _stereo_wav(), "audio/wav")})
+    r = client.post(f"/v1/meetings/{mid}/audio?process=false", files={"file": ("m.wav", SILENT_WAV, "audio/wav")})
     assert r.status_code == 200 and wav.exists()  # storing without processing takes no slot
     assert client.post(f"/v1/meetings/{mid}/process").status_code == 429
     st.meeting_jobs.release(9999)
@@ -139,8 +134,8 @@ def test_meeting_uploads_and_the_processing_queue_are_bounded(client):
     st.meeting_jobs.claim(mid, 8)  # this meeting's last upload is still processing
     assert client.post(f"/v1/meetings/{mid}/process").status_code == 409
     st.meeting_jobs.release(mid)
-    r = client.post(f"/v1/meetings/{mid}/audio", files={"file": ("m.wav", _stereo_wav(), "audio/wav")})
-    assert r.status_code == 200 and r.json()["bytes"] == len(_stereo_wav())
+    r = client.post(f"/v1/meetings/{mid}/audio", files={"file": ("m.wav", SILENT_WAV, "audio/wav")})
+    assert r.status_code == 200 and r.json()["bytes"] == len(SILENT_WAV)
     assert len(st.meeting_jobs) == 0  # released when the pass finished
     assert client.get(f"/v1/meetings/{mid}").json()["status"] == "done"
 
@@ -195,9 +190,9 @@ def test_a_meeting_deleted_during_its_upload_keeps_no_audio_and_frees_its_slot(c
 
     monkeypatch.setattr(api, "_save_upload", save_then_delete)
     for process in ("true", "false"):
-        mid = client.post("/v1/meetings", json={}).json()["id"]
+        mid = _create(client)
         wav = st.settings.data_dir / "meetings" / f"{mid}.wav"
-        r = client.post(f"/v1/meetings/{mid}/audio?process={process}", files={"file": ("m.wav", _stereo_wav(), "audio/wav")})
+        r = client.post(f"/v1/meetings/{mid}/audio?process={process}", files={"file": ("m.wav", SILENT_WAV, "audio/wav")})
         assert r.status_code == 404 and not wav.exists()
         assert len(st.meeting_jobs) == 0
 
@@ -207,11 +202,8 @@ def test_a_meeting_deleted_while_processed_gets_no_segments(client, monkeypatch)
     from transcriptd.db import Meeting
 
     st = client.app.state
-    mid = client.post("/v1/meetings", json={}).json()["id"]
-    pcm = _speech_with_gaps()[: 16000 * 5]
-    buf = io.BytesIO()
-    sf.write(buf, np.stack([pcm, np.zeros_like(pcm)], axis=1), 16000, format="WAV", subtype="PCM_16")
-    assert client.post(f"/v1/meetings/{mid}/audio?process=false", files={"file": ("m.wav", buf.getvalue(), "audio/wav")}).status_code == 200
+    mid = _create(client)
+    assert client.post(f"/v1/meetings/{mid}/audio?process=false", files={"file": ("m.wav", _speech_wav(), "audio/wav")}).status_code == 200
     real = meetings.transcribe_channel
 
     def transcribe_then_delete(*a, **kw):
@@ -230,18 +222,10 @@ def test_a_meeting_deleted_while_processed_gets_no_segments(client, monkeypatch)
 
 
 def test_live_segments_of_a_deleted_meeting_are_not_stored(client):
-    mid = client.post("/v1/meetings", json={}).json()["id"]
-    pcm = _speech_with_gaps()[: 16000 * 5]
-    stereo = np.zeros(len(pcm) * 2, dtype="<i2")
-    stereo[0::2] = (pcm * 32767).astype("<i2")
+    mid = _create(client)
     with client.websocket_connect(f"/v1/meetings/{mid}/stream") as ws:
         assert client.delete(f"/v1/meetings/{mid}").status_code == 204
-        for i in range(0, len(stereo), 640):
-            ws.send_bytes(stereo[i : i + 640].tobytes())
-        ws.send_text(json.dumps({"type": "end"}))
-        got = [ws.receive_json()]
-        while got[-1]["type"] != "ended":
-            got.append(ws.receive_json())
+        got = _stream_speech(ws)
     assert [g["type"] for g in got] == ["ended"]
     assert _segments(client.app.state) == []
 
@@ -254,7 +238,7 @@ def test_an_upload_attaching_while_its_meeting_is_deleted_leaves_no_audio(client
     from transcriptd.api import meetings as api
 
     st = client.app.state
-    mid = client.post("/v1/meetings", json={}).json()["id"]
+    mid = _create(client)
     folder = st.settings.data_dir / "meetings"
     folder.mkdir(exist_ok=True)
     wav = folder / f"{mid}.wav"
@@ -262,7 +246,7 @@ def test_an_upload_attaching_while_its_meeting_is_deleted_leaves_no_audio(client
 
     def attach_first(conn, cursor, statement, params, context, executemany):
         if not attached and statement.lstrip().upper().startswith("DELETE"):
-            wav.write_bytes(_stereo_wav())  # an upload saved its file and attaches it now,
+            wav.write_bytes(SILENT_WAV)  # an upload saved its file and attaches it now,
             attached.append(api._attach_audio(st.db, mid, wav, False))  # before any of the delete's writes
 
     event.listen(st.db.engine, "before_cursor_execute", attach_first)
@@ -275,7 +259,7 @@ def test_an_upload_attaching_while_its_meeting_is_deleted_leaves_no_audio(client
 
 def test_deleting_a_meeting_removes_its_upload_files_even_when_unattached(client):
     st = client.app.state
-    mid = client.post("/v1/meetings", json={}).json()["id"]
+    mid = _create(client)
     folder = st.settings.data_dir / "meetings"
     folder.mkdir(exist_ok=True)
     wav, part = folder / f"{mid}.wav", folder / f".{mid}.wav.part"
@@ -290,7 +274,7 @@ def test_a_failed_attach_gives_the_processing_slot_back(client, monkeypatch):
     from transcriptd.api import meetings as api
 
     st = client.app.state
-    mid = client.post("/v1/meetings", json={}).json()["id"]
+    mid = _create(client)
     real = api._attach_audio
 
     def broken(*a, **kw):
@@ -298,21 +282,21 @@ def test_a_failed_attach_gives_the_processing_slot_back(client, monkeypatch):
 
     monkeypatch.setattr(api, "_attach_audio", broken)
     with pytest.raises(RuntimeError):
-        client.post(f"/v1/meetings/{mid}/audio", files={"file": ("m.wav", _stereo_wav(), "audio/wav")})
+        client.post(f"/v1/meetings/{mid}/audio", files={"file": ("m.wav", SILENT_WAV, "audio/wav")})
     assert len(st.meeting_jobs) == 0
     monkeypatch.setattr(api, "_attach_audio", real)
-    r = client.post(f"/v1/meetings/{mid}/audio", files={"file": ("m.wav", _stereo_wav(), "audio/wav")})
+    r = client.post(f"/v1/meetings/{mid}/audio", files={"file": ("m.wav", SILENT_WAV, "audio/wav")})
     assert r.status_code == 200 and r.json()["processing"]  # not a 409 until restart
     assert len(st.meeting_jobs) == 0
 
 
 def test_a_deleted_meetings_id_is_never_given_to_a_new_one(client):
-    a = client.post("/v1/meetings", json={}).json()["id"]
-    b = client.post("/v1/meetings", json={}).json()["id"]
+    a = _create(client)
+    b = _create(client)
     assert client.delete(f"/v1/meetings/{b}").status_code == 204
-    c = client.post("/v1/meetings", json={}).json()["id"]
+    c = _create(client)
     assert c > b > a
     # The agent's late upload for the deleted meeting finds nothing, not the new meeting.
-    r = client.post(f"/v1/meetings/{b}/audio?process=false", files={"file": ("m.wav", _stereo_wav(), "audio/wav")})
+    r = client.post(f"/v1/meetings/{b}/audio?process=false", files={"file": ("m.wav", SILENT_WAV, "audio/wav")})
     assert r.status_code == 404
     assert client.get(f"/v1/meetings/{c}").json()["has_audio"] is False

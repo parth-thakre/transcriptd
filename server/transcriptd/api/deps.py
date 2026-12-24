@@ -96,7 +96,7 @@ def _split_host(host: str | None, scheme: str) -> tuple[str, str] | None:
 _WEB_SCHEME = {"http": "http", "ws": "http", "https": "https", "wss": "https"}
 
 
-def same_origin(origin: str | None, host: str | None, scheme: str = "http") -> bool:
+def same_origin(origin: str | None, host: str | None, scheme: str) -> bool:
     """No Origin header (not a browser, or a same-origin navigation) passes; otherwise the
     origin must be the request's own: the same scheme as the request's (`scheme`; a WebSocket's
     ws/wss counts as http/https), and the host and port of the `Host` it was sent to (a Host

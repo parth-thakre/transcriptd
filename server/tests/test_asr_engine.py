@@ -72,7 +72,7 @@ def test_quant_f16_never_picks_bf16(tmp_path):
     d.mkdir()
     for n in ("Qwen3-ASR-1.7B-BF16.gguf", "Qwen3-ASR-1.7B-F16.gguf", "Qwen3-ASR-1.7B-Q8_0.gguf"):
         (d / n).write_bytes(b"")
-    pick = lambda q: resolve_ggml_model("handy-computer/Qwen3-ASR-1.7B-gguf", q, tmp_path).name  # noqa: E731
+    pick = lambda q: resolve_ggml_model("handy-computer/Qwen3-ASR-1.7B-gguf", q, tmp_path).name
     assert pick("F16") == "Qwen3-ASR-1.7B-F16.gguf"
     assert pick("BF16") == "Qwen3-ASR-1.7B-BF16.gguf"
     assert pick("Q8_0") == "Qwen3-ASR-1.7B-Q8_0.gguf"
