@@ -34,7 +34,6 @@ from __future__ import annotations
 import difflib
 import logging
 import re
-import threading
 import time
 import unicodedata
 from collections import defaultdict
@@ -137,9 +136,6 @@ class Tok:
     def special(self) -> bool:
         """A key whose region is taken whole: digits, number words, non-Latin script."""
         return bool(_DIGIT.search(self.disp) or _non_latin(self.disp) or self.key in NUMBER_WORDS)
-
-    def __repr__(self) -> str:
-        return f"{self.sys}:{self.key}"
 
 
 def tokens(sys_: int, words: list[Word]) -> list[Tok]:
@@ -365,9 +361,6 @@ def _reaches_special_region(units, k, special_region, special_anchor) -> bool:
 
 def _time_quality(engine: Engine) -> int:
     """2: real per-word times; 1: segment times spread over words; 0: none (spread over the take)."""
-    q = getattr(engine, "word_time_quality", None)
-    if q is not None:
-        return int(q)
     kind = getattr(getattr(engine, "caps", None), "max_timestamp_kind", None)
     return {"word": 2, "token": 2, "segment": 1}.get(kind, 0)
 
@@ -375,14 +368,11 @@ def _time_quality(engine: Engine) -> int:
 class EnsembleEngine:
     name = "ensemble"
 
-    def __init__(self, members: list[tuple[str, Engine]], *, concurrent: bool = False):
+    def __init__(self, members: list[tuple[str, Engine]]):
         if len(members) < 2:
             raise ValueError("an ensemble needs at least two members")
         self.members = list(members)
         self.model_name = "+".join(n for n, _ in members)
-        # One thread per member was measured slower on one GPU (median 487 vs 387 ms on phone
-        # takes, 2.9 vs 2.0 s on a 55 s take): the runs contend for the device. Off by default.
-        self.concurrent = concurrent
         # The long-take front end (asr/chunking.py): the smallest member window, and the take
         # whole minus its silent tail, so Whisper never decodes a window of silence. Every member
         # gets the trimmed take; measured, that was as good or better for Qwen3 and Parakeet than
@@ -392,32 +382,20 @@ class EnsembleEngine:
         self.long_form = True
         self._quality = [_time_quality(e) for _, e in members]
 
-    def supports_streaming(self) -> bool:
-        return False
-
     def close(self) -> None:  # members belong to the registry
         pass
 
     def _run_all(self, req: TranscribeRequest) -> list[Transcript | BaseException]:
-        results: list[Transcript | BaseException] = [RuntimeError("not run")] * len(self.members)
-
-        def run(i: int) -> None:
-            name, eng = self.members[i]
+        """Every member's transcript, or what it raised. One after another: a thread per member was
+        measured slower on one GPU (median 487 vs 387 ms on phone takes, 2.9 vs 2.0 s on a 55 s
+        take), as the runs contend for the device."""
+        results: list[Transcript | BaseException] = []
+        for name, eng in self.members:
             try:
-                results[i] = eng.transcribe(req)
+                results.append(eng.transcribe(req))
             except Exception as exc:  # a failing member abstains
                 log.warning("ensemble member %s failed, abstains: %s", name, exc)
-                results[i] = exc
-
-        if self.concurrent:
-            threads = [threading.Thread(target=run, args=(i,), name=f"asr-{n}") for i, (n, _) in enumerate(self.members)]
-            for t in threads:
-                t.start()
-            for t in threads:
-                t.join()
-        else:
-            for i in range(len(self.members)):
-                run(i)
+                results.append(exc)
         return results
 
     def transcribe(self, req: TranscribeRequest) -> Transcript:
@@ -427,10 +405,9 @@ class EnsembleEngine:
         ok = [(i, r) for i, r in enumerate(results) if isinstance(r, Transcript)]
         if not ok:
             raise RuntimeError(f"every ensemble member failed: {results[0]}") from results[0]  # type: ignore[misc]
-        timings: dict[str, float] = {}
-        for i, r in enumerate(results):
-            if isinstance(r, Transcript) and "wall" in r.timings_ms:
-                timings[f"asr_{self.members[i][0]}"] = r.timings_ms["wall"]
+        timings = {f"asr_{self.members[i][0]}": r.timings_ms["wall"] for i, r in ok if "wall" in r.timings_ms}
+        members = {name: r.text if isinstance(r, Transcript) else f"<failed: {r}>"
+                   for (name, _), r in zip(self.members, results)}
         # Active members: those that wrote words. An empty one abstains, the pivot included (an
         # empty pivot would otherwise win every 1-1 tie against the member that heard speech);
         # the first active member is then the pivot.
@@ -439,9 +416,7 @@ class EnsembleEngine:
         if not active:
             pivot = ok[0][1]
             return Transcript(words=[], language=pivot.language or req.language, scored=True, engine=self.name,
-                              model=self.model_name, timings_ms=timings,
-                              members={self.members[i][0]: (r.text if isinstance(r, Transcript) else f"<failed: {r}>")
-                                       for i, r in enumerate(results)})
+                              model=self.model_name, timings_ms=timings, members=members)
         n = len(active)
         hyps = [[Tok(t.key, a, t.widx, t.disp, t.conf, t.nkeys, t.word) for t in toks[m]] for a, m in enumerate(active)]
         picks = vote(build_net(hyps), n)
@@ -458,8 +433,7 @@ class EnsembleEngine:
             engine=self.name,
             model=self.model_name,
             timings_ms=timings,
-            members={self.members[i][0]: (r.text if isinstance(r, Transcript) else f"<failed: {r}>")
-                     for i, r in enumerate(results)},
+            members=members,
         )
 
     def _render(self, picks: list[Pick], n: int, trs: list[Transcript], quality: list[int]) -> list[Word]:
@@ -474,7 +448,7 @@ class EnsembleEngine:
             return c
 
         def times(p: Pick) -> tuple[int, int] | None:
-            best = max(quality[p.tok.sys], 0)
+            best = quality[p.tok.sys]
             if best >= 2:
                 return p.tok.word.start_ms, p.tok.word.end_ms
             mates = [t for t in (*p.voters, *(t for t in p.slot.values() if t is not None)) if quality[t.sys] >= 2]

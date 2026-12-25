@@ -8,7 +8,7 @@ on the transcript so downstream code knows not to trust the numbers).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Protocol, runtime_checkable
+from typing import Protocol
 
 import numpy as np
 
@@ -22,6 +22,12 @@ class Word:
 
     def to_dict(self) -> dict:
         return {"text": self.text, "start_ms": self.start_ms, "end_ms": self.end_ms, "conf": round(self.conf, 3)}
+
+
+def spread(parts: list[str], start_ms: float, span_ms: float) -> list[Word]:
+    """Words with no times of their own, spread evenly over the span they were said in."""
+    step = span_ms / max(len(parts), 1)
+    return [Word(p, int(start_ms + i * step), int(start_ms + (i + 1) * step)) for i, p in enumerate(parts)]
 
 
 @dataclass(slots=True)
@@ -38,48 +44,18 @@ class Transcript:
     def text(self) -> str:
         return " ".join(w.text for w in self.words).strip()
 
-    def to_dict(self) -> dict:
-        d = {
-            "text": self.text,
-            "language": self.language,
-            "scored": self.scored,
-            "engine": self.engine,
-            "model": self.model,
-            "words": [w.to_dict() for w in self.words],
-            "timings_ms": self.timings_ms,
-        }
-        if self.members:
-            d["members"] = self.members
-        return d
-
 
 @dataclass(slots=True)
 class TranscribeRequest:
     pcm: np.ndarray  # float32 mono 16 kHz
     language: str | None = None  # None = auto/detect where the engine supports it
     prompt_terms: list[str] = field(default_factory=list)  # vocab terms for biasing
-    diarize: bool = False
 
 
-@runtime_checkable
 class Engine(Protocol):
     name: str
     model_name: str
 
     def transcribe(self, req: TranscribeRequest) -> Transcript: ...
 
-    def supports_streaming(self) -> bool: ...
-
-    def close(self) -> None: ...
-
-
-class StreamingEngine(Protocol):
-    """Optional: live partials for the overlay. Partials are never injected."""
-
-    def open_stream(self, language: str | None) -> "PartialStream": ...
-
-
-class PartialStream(Protocol):
-    def feed(self, pcm: np.ndarray) -> str: ...  # returns current display text
-    def finish(self) -> Transcript: ...
     def close(self) -> None: ...

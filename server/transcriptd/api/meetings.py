@@ -18,14 +18,25 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
-import numpy as np
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import update as sa_update
 from sqlmodel import select
 
+from ..audio import int16_bytes_to_float32
 from ..config import private_dir, private_opener
 from ..db import Meeting, MeetingSegment
 from ..meetings import MeetingGone, process_meeting, render_transcript, summarize_meeting
@@ -64,13 +75,6 @@ class MeetingJobs:
     def __len__(self) -> int:
         with self._lock:
             return len(self._ids)
-
-
-def _jobs(st) -> MeetingJobs:
-    jobs = getattr(st, "meeting_jobs", None)
-    if jobs is None:
-        jobs = st.meeting_jobs = MeetingJobs()
-    return jobs
 
 
 class MeetingIn(BaseModel):
@@ -191,7 +195,7 @@ async def upload_audio(request: Request, meeting_id: int, background: Background
             raise HTTPException(404)
     holding = False  # this request holds the meeting's processing slot (until the job takes it)
     if process:
-        _jobs(st).claim(meeting_id, st.settings.max_queued_meetings)
+        st.meeting_jobs.claim(meeting_id, st.settings.max_queued_meetings)
         holding = True
     try:
         size = await asyncio.to_thread(_save_upload, file, st.settings.data_dir / "meetings", meeting_id,
@@ -205,7 +209,7 @@ async def upload_audio(request: Request, meeting_id: int, background: Background
             holding = False
     finally:
         if holding:
-            _jobs(st).release(meeting_id)
+            st.meeting_jobs.release(meeting_id)
     return {"ok": True, "bytes": size, "processing": process}
 
 
@@ -255,7 +259,7 @@ def reprocess(request: Request, meeting_id: int, background: BackgroundTasks):
         m = s.get(Meeting, meeting_id)
         if not m or not m.audio_path:
             raise HTTPException(404, "no audio for this meeting")
-    _jobs(st).claim(meeting_id, st.settings.max_queued_meetings)
+    st.meeting_jobs.claim(meeting_id, st.settings.max_queued_meetings)
     background.add_task(_process_bg, st, meeting_id)
     return {"ok": True}
 
@@ -279,7 +283,7 @@ def _process_bg(st, meeting_id: int) -> None:
     except Exception:
         log.exception("meeting %s processing failed", meeting_id)
     finally:
-        _jobs(st).release(meeting_id)
+        st.meeting_jobs.release(meeting_id)
 
 
 # -- live stream -----------------------------------------------------------------------
@@ -310,7 +314,7 @@ async def stream(ws: WebSocket, meeting_id: int):
             if msg.get("type") == "websocket.disconnect":
                 break
             if (data := msg.get("bytes")) is not None:
-                pcm = np.frombuffer(data, dtype="<i2").astype(np.float32) / 32768.0
+                pcm = int16_bytes_to_float32(data)
                 if len(pcm) % 2:
                     pcm = pcm[:-1]
                 me, them = pcm[0::2], pcm[1::2]

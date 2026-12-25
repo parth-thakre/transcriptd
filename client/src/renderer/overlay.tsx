@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { DictationResult } from '../shared/types';
 import { AnnotatedTranscript, ErrorBoundary, Feedback, Keys, MicMeter, api, message, useDesktop } from './components';
@@ -19,7 +19,6 @@ function Overlay() {
   const awaitingFinal = useRef(false);
   const generation = useRef(0);
   const resultIdentity = useRef('');
-  const editChange = useCallback((value: boolean) => setEditing(value), []);
   useEffect(() => { document.documentElement.classList.add('overlay-doc'); return () => document.documentElement.classList.remove('overlay-doc'); }, []);
   useEffect(() => {
     if (!state) return;
@@ -64,7 +63,7 @@ function Overlay() {
     {phase === 'processing' && <div className="pill-row" role="status"><span className="busy-dot" aria-hidden="true" /><p className="pill-live"><span className="muted">Transcribing…</span></p></div>}
     {phase === 'idle' && <div className="pill-row"><span className="idle-dot" aria-hidden="true" /><p className="pill-live"><span className="muted">{settings?.hotkeyMode === 'toggle' ? 'Press' : 'Hold'} <Keys combo={settings?.hotkey} fallback="your dictation hotkey" /> to dictate</span></p></div>}
     {phase === 'result' && result && <div className="pill-result">
-      {finalText ? <AnnotatedTranscript result={result} finalText={finalText} onEditingChange={editChange} aside={footer} onCorrect={async input => {
+      {finalText ? <AnnotatedTranscript result={result} finalText={finalText} onEditingChange={setEditing} aside={footer} onCorrect={async input => {
         const started = generation.current;
         await api.correct({ ...input, dictation_id: result.dictation_id, source: 'overlay' });
         if (generation.current !== started) return;

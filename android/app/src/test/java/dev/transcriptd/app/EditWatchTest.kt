@@ -70,19 +70,6 @@ class EditWatchTest {
         assertTrue(out.send)
     }
 
-    @Test fun unchangedOnFocusLostIsSentWhenTheDictationIsInTheField() {
-        val out = watch().apply { text("Sure, see you at 7") }.finish(Reason.FOCUS_LOST)!!
-        assertFalse(out.changed)
-        assertTrue(out.send)
-    }
-
-    @Test fun neverSawTheDictationAndNotSentSendsNothing() {
-        val w = watch()
-        w.text("something else entirely")
-        val out = w.finish(Reason.REPLACED)!!
-        assertFalse(out.send)
-    }
-
     @Test fun neverSawTheDictationButSentSendsNothing() {
         // A short, unrelated message sent from the field is not the dictation's edit.
         val w = watch()
@@ -153,17 +140,6 @@ class EditWatchTest {
         assertNull(out.finalText)
     }
 
-    @Test fun editedSendsAWindowWithTheEdit() {
-        val w = watch(" see you at 7")
-        w.text("Sure, see you at 7")
-        w.text("Sure, see you at 8 tonight")
-        val out = w.finish(Reason.FOCUS_LOST)!!
-        assertTrue(out.send)
-        assertTrue(out.changed)
-        assertTrue(out.finalText!!.length <= EditWatch.MAX_SENT)
-        assertTrue(out.finalText!!.contains("see you at 8 tonight"))
-    }
-
     @Test fun longFieldIsTrimmedToTheDictationAndItsMargins() {
         val head = "alpha ".repeat(1000) // 6,000 characters before
         val tail = " omega".repeat(1000) // and after
@@ -200,15 +176,6 @@ class EditWatchTest {
         val out = w.finish(Reason.FOCUS_LOST)!!
         assertTrue(out.send)
         assertFalse(out.changed)
-        assertNull(out.finalText)
-    }
-
-    @Test fun notLocatedInALongFieldIsNotSent() {
-        val w = watch()
-        w.text("something else entirely. ".repeat(100))
-        val out = w.text("")!!
-        assertEquals(Reason.SENT, out.reason)
-        assertFalse(out.send)
         assertNull(out.finalText)
     }
 

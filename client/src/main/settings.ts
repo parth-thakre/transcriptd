@@ -76,9 +76,10 @@ export function toAgentConfig(s: Settings): AgentConfig {
  * builds set PORTABLE_EXECUTABLE_DIR) or TRANSCRIPTD_SERVER_URL / TRANSCRIPTD_TOKEN in
  * the environment. Only consulted when no settings file exists yet.
  */
-export function seedConnection(env: NodeJS.ProcessEnv = process.env, execPath: string = process.execPath): Partial<Settings> {
+function seedConnection(): Partial<Settings> {
+  const env = process.env
   const seed: Partial<Settings> = {}
-  const dirs = [env.PORTABLE_EXECUTABLE_DIR, dirname(execPath), process.cwd()].filter((d): d is string => !!d)
+  const dirs = [env.PORTABLE_EXECUTABLE_DIR, dirname(process.execPath), process.cwd()].filter((d): d is string => !!d)
   for (const dir of dirs) {
     const file = join(dir, 'transcriptd.json')
     if (!existsSync(file)) continue

@@ -1,5 +1,5 @@
-"""OpenAI-compatible chat client for meeting summaries. Optional; transcripts never
-depend on it."""
+"""OpenAI-compatible chat client for the cleanup pass, Ramble and meeting summaries. Optional;
+transcripts never depend on it."""
 
 from __future__ import annotations
 
@@ -157,6 +157,14 @@ def _headers(cfg: LLMConfig) -> dict[str, str]:
     return headers
 
 
+def _chat(cfg: LLMConfig, body: dict, timeout: float) -> str:
+    headers = _headers(cfg)
+    with httpx.Client(timeout=timeout) as c:
+        r = c.post(f"{cfg.base_url.rstrip('/')}/chat/completions", json=body, headers=headers)
+        r.raise_for_status()
+        return r.json()["choices"][0]["message"]["content"].strip()
+
+
 def rewrite(cfg: LLMConfig, text: str, instructions: str = "", model: str | None = None, timeout: float = 8.0,
             cuts: bool = False, lists: bool = True, ramble: bool = False, hints: str = "",
             examples: list[tuple[str, str]] | None = None) -> str:
@@ -175,7 +183,6 @@ def rewrite(cfg: LLMConfig, text: str, instructions: str = "", model: str | None
         system += "\n\nWhat this person's own edits of earlier dictations show:\n" + hints.strip()
     mine = [m for said, sent in (examples or []) for m in ({"role": "user", "content": said},
                                                            {"role": "assistant", "content": sent})]
-    headers = _headers(cfg)
     body = {
         "model": model or cfg.model,
         "temperature": 0.0,
@@ -186,10 +193,7 @@ def rewrite(cfg: LLMConfig, text: str, instructions: str = "", model: str | None
     if cfg.reasoning_effort:  # thinking counts against max_tokens
         body["reasoning_effort"] = cfg.reasoning_effort
         body["max_tokens"] += 2048
-    with httpx.Client(timeout=timeout) as c:
-        r = c.post(f"{cfg.base_url.rstrip('/')}/chat/completions", json=body, headers=headers)
-        r.raise_for_status()
-        out = r.json()["choices"][0]["message"]["content"].strip()
+    out = _chat(cfg, body, timeout)
     # Some chat models wrap output in quotes or code fences; strip them.
     if out.startswith("```"):
         out = out.strip("`").split("\n", 1)[-1].rsplit("```", 1)[0].strip()
@@ -205,17 +209,11 @@ def configured(cfg: LLMConfig) -> bool:
 def summarize(cfg: LLMConfig, transcript_text: str, title: str = "") -> str:
     if not configured(cfg):
         raise RuntimeError("LLM not configured (llm.base_url / llm.model)")
-    headers = _headers(cfg)
-    body = {
+    return _chat(cfg, {
         "model": cfg.model,
         "temperature": 0.2,
         "messages": [
             {"role": "system", "content": SUMMARY_PROMPT},
             {"role": "user", "content": f"Meeting: {title or 'untitled'}\n\nTranscript:\n{transcript_text}"},
         ],
-    }
-    with httpx.Client(timeout=300) as c:
-        r = c.post(f"{cfg.base_url.rstrip('/')}/chat/completions", json=body, headers=headers)
-        r.raise_for_status()
-        j = r.json()
-    return j["choices"][0]["message"]["content"].strip()
+    }, timeout=300)

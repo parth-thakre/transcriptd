@@ -107,14 +107,14 @@ function describeMarker(annotation: ResolvedEdit): string {
   return e.cleaned ? `${label}: ${quote(e.raw)} became ${quote(e.cleaned)}.` : `${label}: ${quote(e.raw || 'nothing')}.`;
 }
 
-export function EditCounts({ edits, low, empty = 'No words were changed.' }: { edits: CleanupEdit[]; low: number; empty?: string }) {
+function EditCounts({ edits, low }: { edits: CleanupEdit[]; low: number }) {
   const count = (tone: EditTone) => edits.filter(e => describeEdit(e).tone === tone).length;
   const items: Array<[string, number, string]> = [
     ['edit', count('edit'), 'changed'], ['vocab', count('vocab'), 'from vocabulary'], ['removed', count('removed'), 'removed'],
     ['check', low, low === 1 ? 'word to check' : 'words to check'], ['kept', count('kept'), 'kept as spoken'],
   ];
   const shown = items.filter(([, n]) => n > 0);
-  if (!shown.length) return <span className="counts-empty">{empty}</span>;
+  if (!shown.length) return <span className="counts-empty">No words were changed.</span>;
   return <span className="counts">{shown.map(([tone, n, label]) => <span key={tone} className={`count count-${tone}`}><span className="swatch" aria-hidden="true" />{n} {label}</span>)}</span>;
 }
 

@@ -2,6 +2,7 @@
 //! and screen-reader status flags so toolkits expose their text controls. These
 //! flags are session-wide and are deliberately not turned off on drop.
 
+use std::future::Future;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -69,8 +70,6 @@ async fn bounded<T>(deadline: Instant, future: impl Future<Output = zbus::Result
     tokio::time::timeout(remaining.min(CALL_TIMEOUT), future).await.ok()?.ok()
 }
 
-use std::future::Future;
-
 async fn accessible<'a>(
     connection: &'a zbus::Connection,
     object: &ObjectRefOwned,
@@ -126,18 +125,10 @@ async fn app_name(connection: &zbus::Connection, app: &ObjectRefOwned, deadline:
             return name;
         }
     }
-    if let (Some(name), path) = (app.name(), app.path()) {
-        if let Some(proxy) = bounded(deadline, ApplicationProxy::builder(connection)
-            .destination(name.as_str()).expect("valid AT-SPI bus name")
-            .path(path.as_str()).expect("valid AT-SPI object path")
-            .cache_properties(CacheProperties::No).build()).await {
-            if let Some(toolkit) = bounded(deadline, proxy.toolkit_name()).await.filter(|s| !s.is_empty()) {
-                return toolkit;
-            }
-        }
-        return name.to_string();
+    if let Some(toolkit) = toolkit_name(connection, app, deadline).await.filter(|s| !s.is_empty()) {
+        return toolkit;
     }
-    "unknown".into()
+    app.name().map_or_else(|| "unknown".into(), |name| name.to_string())
 }
 
 async fn find_in_app(
@@ -363,18 +354,6 @@ impl Readback for AtspiReadback {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    #[ignore = "requires a live graphical desktop and AT-SPI bus"]
-    fn readback_live() -> Result<()> {
-        let mut backend = AtspiReadback::new()?;
-        match backend.focused_text()? {
-            Some(field) => println!("app={:?} control_id={} text={:?} caret={:?}",
-                field.app, field.control_id, field.text.chars().take(120).collect::<String>(), field.caret),
-            None => println!("readback: None (no focused editable AT-SPI Text control)"),
-        }
-        Ok(())
-    }
 
     #[test]
     fn insert_units_per_toolkit() {

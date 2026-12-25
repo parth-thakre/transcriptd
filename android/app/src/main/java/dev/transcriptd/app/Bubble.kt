@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.RectF
 import android.hardware.display.DisplayManager
 import android.os.Handler
@@ -23,6 +24,18 @@ import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+
+/** The height in px of the Flip cover screen's camera band, 0 on any other screen. The same geometry
+ *  and test as the web app: a small, near-square screen; the Flip 7 is 1.07+ times taller than wide.
+ *  Samsung's Flip 7 cover-display emulator skin puts the flash and lenses at x 457-907, y 843-1017 of
+ *  948x1048 (48% across, bottom 19.6%); 22% leaves a margin. */
+fun cameraBand(bounds: Rect, density: Float): Int {
+    val w = bounds.width()
+    val h = bounds.height()
+    val aspect = h.toFloat() / w
+    if (w / density > 630 || h / density > 700 || aspect !in 0.75f..1.334f) return 0
+    return (h * if (aspect >= 1.07f) 0.22f else 0.10f).toInt()
+}
 
 /** The floating dictation bubble, drawn as an accessibility overlay over whatever app has a
  *  text field focused.

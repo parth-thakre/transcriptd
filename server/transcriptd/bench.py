@@ -8,11 +8,12 @@ A fixture dir holds pairs `<name>.wav` + `<name>.txt` (reference transcript). Op
 from __future__ import annotations
 
 import sys
+from collections import Counter
 from pathlib import Path
 
 from .audio import load_audio
 from .guard import PROTECTED
-from .text import normalize_key, script_of, tokenize
+from .text import script_of, tokenize
 
 
 def wer(ref: list[str], hyp: list[str]) -> float:
@@ -28,8 +29,6 @@ def wer(ref: list[str], hyp: list[str]) -> float:
 
 def protected_survival(ref: list[str], hyp: list[str]) -> tuple[int, int]:
     """(protected words in ref that also appear in hyp, protected words in ref)."""
-    from collections import Counter
-
     r = Counter(k for k in ref if k in PROTECTED)
     h = Counter(k for k in hyp if k in PROTECTED)
     kept = sum(min(n, h[k]) for k, n in r.items())

@@ -137,7 +137,7 @@ mod tests {
     #[test]
     fn focus_check_cases() {
         let field = id(":1.42", ":1.42/org/a11y/atspi/accessible/17");
-        let check = |a: Option<&FocusId>, b: Option<&FocusId>| focus_check(a, b);
+        let check = focus_check;
         assert_eq!(check(Some(&field), Some(&field)), FocusCheck::Same);
         assert_eq!(check(Some(&field), Some(&id(":1.42", ":1.42/org/a11y/atspi/accessible/18"))), FocusCheck::Moved);
         assert_eq!(check(Some(&field), Some(&id(":1.77", ":1.77/org/a11y/atspi/accessible/17"))), FocusCheck::Moved);

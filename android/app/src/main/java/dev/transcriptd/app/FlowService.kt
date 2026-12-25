@@ -196,27 +196,17 @@ class FlowService : AccessibilityService(), Bubble.Callbacks, Dictation.Listener
         }.send(this, prefs)
     }
 
-    /** Screen size, keyboard top, and the Flip cover screen's camera band (the same geometry and
-     *  test as the web app: a small, near-square screen; the Flip 7 is 1.07+ times taller than
-     *  wide and its cameras take the bottom fifth from about 43% of the width to the right). */
+    /** Screen size, keyboard top, and the Flip cover screen's camera band. */
     private fun geometry(display: Display, ime: AccessibilityWindowInfo?): Bubble.Geometry {
         val ctx = displayContexts.getOrPut(display.displayId) { createDisplayContext(display) }
         val bounds = ctx.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
         val density = ctx.resources.displayMetrics.density
         val w = bounds.width()
         val h = bounds.height()
-        val wDp = w / density
-        val hDp = h / density
-        val aspect = h.toFloat() / w
-        val cover = wDp <= 630 && hDp <= 700 && aspect in 0.75f..1.334f
-        val band = when {
-            !cover -> 0
-            aspect >= 1.07f -> (h * 0.22f).toInt()
-            else -> (h * 0.10f).toInt()
-        }
+        val band = cameraBand(bounds, density)
         val imeTop = ime?.let { Rect().also { r -> it.getBoundsInScreen(r) }.top }
         val floor = minOf(imeTop ?: h, h - band)
-        val screen = if (cover) "cover" else "main"
+        val screen = if (band > 0) "cover" else "main"
         this.screen = screen
         return Bubble.Geometry(display.displayId, w, h, floor, density, screen, prefs.bubbleRight(screen), prefs.bubbleLift(screen))
     }

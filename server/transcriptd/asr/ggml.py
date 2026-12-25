@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from ..audio import pad_to_min, trim_trailing_silence
-from .base import Transcript, TranscribeRequest, Word
+from .base import TranscribeRequest, Transcript, Word, spread
 
 log = logging.getLogger(__name__)
 
@@ -58,7 +58,6 @@ class GgmlEngine:
         model_path: str | Path,
         *,
         backend: str = "auto",
-        n_threads: int = 0,
         whisper_prompt_bias: bool = False,
         pnc: str = "default",
         itn: str = "default",
@@ -70,7 +69,7 @@ class GgmlEngine:
         self.model_path = Path(model_path)
         self.model_name = self.model_path.stem
         self._model = transcribe_cpp.Model(str(self.model_path), backend=backend)
-        self._session = self._model.session(n_threads=n_threads)
+        self._session = self._model.session()
         self._lock = threading.Lock()  # one run in flight per Model (0.x limitation)
         self.caps = self._model.capabilities
         self.arch = self._model.arch
@@ -84,8 +83,6 @@ class GgmlEngine:
         log.info("ggml engine loaded %s (%s/%s) on %s, max_ts=%s streaming=%s",
                  self.model_name, self.arch, self._model.variant, self.device,
                  self.caps.max_timestamp_kind, self.caps.supports_streaming)
-
-    # -- Engine protocol -----------------------------------------------------------
 
     def supports_streaming(self) -> bool:
         return bool(self.caps.supports_streaming)
@@ -107,17 +104,15 @@ class GgmlEngine:
             # Documented to seed hallucinations; off by default, opt-in per profile.
             family = self._tc.WhisperRunOptions(initial_prompt=", ".join(req.prompt_terms[:60]))
 
-        ts = "token" if self.caps.max_timestamp_kind == "token" else self.caps.max_timestamp_kind
         t0 = time.perf_counter()
         try:
             with self._lock:
                 res = self._session.run(
                     pcm,
                     language=req.language,
-                    timestamps=ts,
+                    timestamps=self.caps.max_timestamp_kind,
                     pnc=self.pnc,
                     itn=self.itn,
-                    diarize="on" if req.diarize else "default",
                     family=family,
                 )
         except self._tc.errors.OutputTruncated as exc:
@@ -147,8 +142,6 @@ class GgmlEngine:
             },
         )
 
-    # -- helpers -------------------------------------------------------------------
-
     def _words_from(self, res) -> tuple[list[Word], bool]:
         if res.words:
             out = []
@@ -160,21 +153,9 @@ class GgmlEngine:
                 toks = res.tokens[w.first_token : w.first_token + w.n_tokens] if res.tokens else []
                 out.append(Word(text=text, start_ms=w.t0_ms, end_ms=w.t1_ms, conf=_word_conf([t.p for t in toks])))
             return out, scored
-        # Segment-only models (Whisper): split segment text on whitespace and spread the
-        # segment span evenly. Confidence comes from tokens when present.
-        out = []
-        scored = False
-        for seg in res.segments:
-            parts = seg.text.split()
-            if not parts:
-                continue
-            span = max(seg.t1_ms - seg.t0_ms, 1)
-            step = span / len(parts)
-            for i, p in enumerate(parts):
-                out.append(Word(text=p, start_ms=int(seg.t0_ms + i * step), end_ms=int(seg.t0_ms + (i + 1) * step)))
-        if not out and res.text.strip():
-            out = [Word(text=p, start_ms=0, end_ms=0) for p in res.text.split()]
-        return out, scored
+        # Segment-only models (Whisper): no word times or confidence.
+        out = [w for seg in res.segments for w in spread(seg.text.split(), seg.t0_ms, max(seg.t1_ms - seg.t0_ms, 1))]
+        return out or spread(res.text.split(), 0, 0), False
 
 
 class GgmlPartialStream:
@@ -198,13 +179,6 @@ class GgmlPartialStream:
     def feed(self, pcm: np.ndarray) -> str:
         self._stream.feed(np.ascontiguousarray(pcm, dtype=np.float32))
         return self._stream.text().display
-
-    def finish(self) -> Transcript:
-        self._stream.finalize()
-        res = self._stream.snapshot()
-        words, scored = self._engine._words_from(res)
-        return Transcript(words=words, language=res.language, scored=scored,
-                          engine=self._engine.name, model=self._engine.model_name)
 
     def close(self) -> None:
         try:

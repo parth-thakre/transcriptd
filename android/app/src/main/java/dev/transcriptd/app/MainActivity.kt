@@ -194,7 +194,7 @@ class MainActivity : Activity() {
         // Rebuilding after a choice keeps your place on the page; switching screens starts at the top.
         val keepY = if (toTop) 0 else this.scroll?.scrollY ?: 0
         toTop = false
-        val scroll = ScrollView(this).apply { isFillViewport = true; setBackgroundColor(BG) }
+        val scroll = ScrollView(this).apply { isFillViewport = true; setBackgroundColor(INK) }
         this.scroll = scroll
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(root)
@@ -206,7 +206,8 @@ class MainActivity : Activity() {
         scroll.setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             val ime = insets.getInsets(WindowInsets.Type.ime()).bottom
-            scroll.setPadding(0, bars.top, 0, maxOf(bars.bottom, cameraBand(), ime))
+            val band = cameraBand(getSystemService(WindowManager::class.java).currentWindowMetrics.bounds, d)
+            scroll.setPadding(0, bars.top, 0, maxOf(bars.bottom, band, ime))
             root.setPadding(px(16) + bars.left, px(14), px(16) + bars.right, px(24))
             insets
         }
@@ -471,16 +472,6 @@ class MainActivity : Activity() {
         return prev[b.size]
     }
 
-    /** The Flip cover screen's camera band. Samsung's Flip 7 cover-display emulator skin puts the
-     *  flash and lenses at x 457-907, y 843-1017 of 948x1048 (48% across, bottom 19.6%); 22% leaves
-     *  a margin. */
-    private fun cameraBand(): Int {
-        val b = getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
-        val wDp = b.width() / d; val hDp = b.height() / d; val aspect = b.height().toFloat() / b.width()
-        if (wDp > 630 || hDp > 700 || aspect !in 0.75f..1.334f) return 0
-        return (b.height() * if (aspect >= 1.07f) 0.22f else 0.10f).toInt()
-    }
-
     private val faceCache = HashMap<Int, Typeface>()
 
     /** Atkinson Hyperlegible Next (assets/fonts, variable weight): made to be read at a glance,
@@ -564,15 +555,9 @@ class MainActivity : Activity() {
         text = t; textSize = 13.5f; setTextColor(DUST); setLineSpacing(0f, 1.25f); setPadding(px(indent), px(2), 0, px(2))
     })
 
-    private fun body(t: String) = small(t)
-
     private fun gap(dp: Int) = root.addView(View(this), LinearLayout.LayoutParams(1, px(dp)))
 
     private fun note(t: String) = android.widget.Toast.makeText(this, t, android.widget.Toast.LENGTH_LONG).show()
-
-    private fun statusLine(t: String, ok: Boolean) = host.addView(TextView(this).apply {
-        text = t; textSize = 14f; setTextColor(if (ok) YELLOW else RED); setPadding(0, 0, 0, px(8))
-    })
 
     private fun field(value: String, hintText: String, variation: Int) = EditText(this).apply {
         setText(value); hint = hintText; setHintTextColor(DUST); setTextColor(PAPER); textSize = 15f; isSingleLine = true
@@ -635,8 +620,8 @@ class MainActivity : Activity() {
     /** One choice: its name, and under it what it gives you. The chosen one has a caption-yellow
      *  text cursor after its name (where your words go) and full contrast; the others stay quiet. */
     private fun specimen(name: String, sample: String?, on: Boolean, bigSample: Boolean = true, reveal: Boolean = false,
-                         onPick: (String) -> Unit): View {
-        val v = LinearLayout(this).apply {
+                         onPick: () -> Unit) {
+        host.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(px(2), px(10), px(4), px(10))
             addView(LinearLayout(context).apply {
@@ -662,10 +647,8 @@ class MainActivity : Activity() {
                 if (!on) { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }
                 if (on && reveal) reveal(this, t, perWordMs = 45)
             }) }
-            isClickable = true; setOnClickListener { onPick(name) }
-        }
-        host.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        return v
+            isClickable = true; setOnClickListener { onPick() }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     /** Writes `full` into `tv` a word at a time, like live captions; the rest is laid out but
@@ -751,6 +734,5 @@ class MainActivity : Activity() {
         private const val FADED = 0xFF6F685F.toInt()
         private const val YELLOW = 0xFFFFD24A.toInt()
         private const val RED = 0xFFFF5A4C.toInt()
-        private const val BG = INK
     }
 }

@@ -37,7 +37,7 @@ class VocabEntry:
     max_words: int = 1
 
     @classmethod
-    def build(cls, term: str, aliases: list[str] | None = None, heard_as: list[str] | None = None) -> "VocabEntry":
+    def build(cls, term: str, aliases: list[str] | None = None, heard_as: list[str] | None = None) -> VocabEntry:
         aliases = aliases or []
         heard_as = [normalize_key(h) for h in (heard_as or [])]
         mw = max(len(f.split()) for f in [term, *aliases, *heard_as] if f) if (term or heard_as) else 1
@@ -96,9 +96,6 @@ class VocabMatcher:
     strong_threshold: float = 0.88
     longer_span_margin: float = 0.05  # a longer span must beat a shorter match by this much
 
-    def _score(self, heard: str, span_keys: list[str], e: VocabEntry) -> float:
-        return _entry_score(heard, span_keys, e)
-
     def apply(self, words: list[Word], scored: bool = True) -> tuple[list[Word], list[Replacement]]:
         if not self.entries or not words:
             return words, []
@@ -125,7 +122,7 @@ class VocabMatcher:
                         best = Replacement(i, j, heard, e.term, 1.0, "exact")
                         exact = True
                         break
-                    score = self._score(heard, span_keys, e)
+                    score = _entry_score(heard, e)
                     if score <= 0.0:
                         continue
                     unsure = scored and min(w.conf for w in words[i:j]) <= self.max_conf_for_replacement
@@ -137,7 +134,7 @@ class VocabMatcher:
                     if span > 1:
                         # Must clearly beat the best single word inside the span, or we
                         # would swallow a neighbour ("to hyperland" -> "Hyprland").
-                        inner = max(self._score(k, [k], e) for k in span_keys)
+                        inner = max(_entry_score(k, e) for k in span_keys)
                         if score <= inner + self.longer_span_margin:
                             continue
                     if best is None or score > best.score:
@@ -184,7 +181,7 @@ def _variant(heard: str, e: VocabEntry) -> bool:
     return False
 
 
-def _entry_score(heard: str, span_keys: list[str], e: VocabEntry) -> float:
+def _entry_score(heard: str, e: VocabEntry) -> float:
     pk = phonetic_key(heard)
     if not pk:
         return 0.0

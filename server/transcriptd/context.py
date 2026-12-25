@@ -11,7 +11,7 @@ Three uses, all conservative:
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from .guard import PROTECTED
 from .text import normalize_key, script_of
@@ -27,17 +27,16 @@ class DictationContext:
     app: str = ""
     before: str = ""  # text before the caret (tail)
     after: str = ""  # text after the caret (head)
-    languages_hint: list[str] = field(default_factory=list)
     caret: bool = True  # False: only the app is known, not the text around the caret
 
     @classmethod
-    def from_dict(cls, d: dict | None) -> "DictationContext | None":
+    def from_dict(cls, d: dict | None) -> DictationContext | None:
         if not d:
             return None
         return cls(app=str(d.get("app") or ""), before=str(d.get("before") or "")[-2000:], after=str(d.get("after") or "")[:500])
 
     @classmethod
-    def with_app(cls, ctx: "DictationContext | None", app: str | None) -> "DictationContext | None":
+    def with_app(cls, ctx: DictationContext | None, app: str | None) -> DictationContext | None:
         """`ctx` with the client's app hint filled in, or a context that only knows the app."""
         if not app:
             return ctx
@@ -119,8 +118,6 @@ def smart_join(text: str, ctx: DictationContext | None, raw_first_word: str | No
     # Trailing space when the next character is a letter/digit right at the caret.
     if after and (after[0].isalnum() or script_of(after[0]) == "deva"):
         out = out + " "
-    elif not after and before.strip():
+    elif not after:
         out = out + " "  # end of text: leave room for the next word
-    elif not after and not before.strip():
-        out = out + " "
     return out

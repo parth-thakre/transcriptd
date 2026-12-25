@@ -16,6 +16,7 @@ class ServerUrlTest {
     }
 
     @Test fun otherHostsMayNot() {
+        // MagicDNS names too: a spoofed DNS answer (Tailscale off, hostile Wi-Fi) mustn't get the token in the clear.
         for (h in listOf("8.8.8.8", "100.63.255.255", "100.128.0.1", "172.32.0.1", "192.169.0.1", "11.0.0.1",
             "example.com", "desktop.tail1234.ts.net", "DESKTOP.TAIL1234.TS.NET.", "ts.net.example.com", "myts.net", "2001:4860:4860::8888", "::ffff:8.8.8.8",
             "localhost.example.com", "1.2.3.4.5", "300.1.1.1")) {
@@ -35,13 +36,8 @@ class ServerUrlTest {
         assertNotNull(p)
         assertTrue(p!!.contains("https://transcribe.example.com:7411"))
         assertNotNull(ServerUrl.problem("transcribe.example.com"))
-    }
-
-    @Test fun magicDnsNamesNeedHttps() {
-        // A spoofed DNS answer (Tailscale off, hostile Wi-Fi) mustn't get the token in the clear.
-        val p = ServerUrl.problem("http://desktop.tail1234.ts.net:7411")
-        assertNotNull(p)
-        assertTrue(p!!.contains("https://desktop.tail1234.ts.net:7411"))
+        // A MagicDNS name is told to use https:// on the port it had.
+        assertTrue(ServerUrl.problem("http://desktop.tail1234.ts.net:7411")!!.contains("https://desktop.tail1234.ts.net:7411"))
         assertNull(ServerUrl.problem("https://desktop.tail1234.ts.net"))
     }
 

@@ -14,10 +14,6 @@ def int16_bytes_to_float32(buf: bytes) -> np.ndarray:
     return np.frombuffer(buf, dtype="<i2").astype(np.float32) / 32768.0
 
 
-def float32_to_int16_bytes(pcm: np.ndarray) -> bytes:
-    return (np.clip(pcm, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
-
-
 def resample(pcm: np.ndarray, src_rate: int, dst_rate: int = SAMPLE_RATE) -> np.ndarray:
     if src_rate == dst_rate:
         return pcm.astype(np.float32, copy=False)

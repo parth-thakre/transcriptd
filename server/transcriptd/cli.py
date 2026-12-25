@@ -144,11 +144,9 @@ def main(argv: list[str] | None = None) -> int:
                     print("   low confidence:", ", ".join(f"{w['text']}({w['conf']})" for w in r.low_confidence), file=sys.stderr)
         return 0
 
-    if args.cmd == "bench":
-        from .bench import run_bench
+    from .bench import run_bench
 
-        return run_bench(pipeline, Path(args.fixtures), args.profiles or [settings.default_profile])
-    return 1
+    return run_bench(pipeline, Path(args.fixtures), args.profiles or [settings.default_profile])
 
 
 def _telemetry(settings, args) -> int:
@@ -263,11 +261,11 @@ def _mobile(settings, url: str | None) -> int:
 
 
 def _models(settings, args) -> int:
-    from .asr.registry import resolve_ggml_model
+    from .asr.registry import quant_files, resolve_ggml_model
     from .vad import ensure_model
 
-    names = getattr(args, "profiles", None) or [n for n, p in settings.profiles.items() if p.engine == "ggml"]
     if args.models_cmd == "pull":
+        names = args.profiles or [n for n, p in settings.profiles.items() if p.engine == "ggml"]
         vad = ensure_model(settings.models_dir)
         print(f"vad      {vad}")
         # An ensemble pulls its members' models.
@@ -290,8 +288,7 @@ def _models(settings, args) -> int:
             print(f"{n:12} {p.engine:6} {p.model}")
             continue
         slug = p.model.split("/")[-1].removesuffix("-gguf")
-        local = settings.models_dir / slug
-        have = sorted(local.glob(f"*{p.quant}*.gguf")) if local.exists() else []
+        have = quant_files(settings.models_dir / slug, p.quant)
         print(f"{n:12} {p.engine:6} {p.model} [{p.quant}] {'present' if have else 'missing'}")
     return 0
 

@@ -17,14 +17,12 @@ pub const FRAME: usize = (RATE / 50) as usize;
 /// A running capture: frames arrive on `rx`; drop the handle to stop.
 pub struct Capture {
     pub rx: Receiver<Vec<i16>>,
-    #[allow(dead_code)]
-    pub name: String,
     _stop: Box<dyn std::any::Any + Send>,
 }
 
 impl Capture {
-    pub fn new(rx: Receiver<Vec<i16>>, name: String, stop: Box<dyn std::any::Any + Send>) -> Self {
-        Self { rx, name, _stop: stop }
+    pub fn new(rx: Receiver<Vec<i16>>, stop: Box<dyn std::any::Any + Send>) -> Self {
+        Self { rx, _stop: stop }
     }
 }
 
