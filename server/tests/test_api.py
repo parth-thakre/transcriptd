@@ -130,6 +130,8 @@ def test_deleting_dictation_and_vocab_cascades_edits_and_corrections(client):
 
     did = save_take(client)
     assert client.post(f"/v1/dictations/{did}/edited", json={"final_text": "private: Never merge Kubernetes"}).status_code == 200
+    with client.app.state.db.session() as s:
+        assert len(s.exec(select(DictationEdit).where(DictationEdit.dictation_id == did)).all()) == 1
     assert client.delete(f"/v1/dictations/{did}").status_code == 204
     with client.app.state.db.session() as s:
         assert s.exec(select(DictationEdit)).all() == []
@@ -138,5 +140,19 @@ def test_deleting_dictation_and_vocab_cascades_edits_and_corrections(client):
     client.post("/v1/corrections", json={"heard": "post gress", "meant": "Postgres"})
     tid = client.post("/v1/vocab", json={"term": "kubernetes"}).json()["id"]
     assert client.delete(f"/v1/vocab/{tid}").status_code == 204
+    assert client.get("/v1/vocab").json() == []
     with client.app.state.db.session() as s:
         assert [c.meant for c in s.exec(select(Correction)).all()] == ["Postgres"]
+
+
+def test_a_deleted_dictations_id_is_never_given_to_the_next_take(client):
+    from sqlmodel import select
+
+    from transcriptd.db import DictationEdit
+
+    first, newest = save_take(client), save_take(client)
+    assert client.delete(f"/v1/dictations/{newest}").status_code == 204
+    assert save_take(client) > newest > first
+    assert client.post(f"/v1/dictations/{newest}/edited", json={"final_text": "private: Never merge Kubernetes"}).status_code == 404
+    with client.app.state.db.session() as s:
+        assert s.exec(select(DictationEdit)).all() == []

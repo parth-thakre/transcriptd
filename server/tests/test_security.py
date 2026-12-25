@@ -186,6 +186,7 @@ def test_tokens_and_tickets_are_redacted_from_access_logs():
     assert cli.RedactSecrets().filter(rec)
     assert "s3cret" not in rec.getMessage() and "token=***" in rec.getMessage()
     cfg = cli.uvicorn_log_config()
+    assert cfg["filters"]["redact_secrets"]["()"] is cli.RedactSecrets
     assert all("redact_secrets" in h["filters"] for h in cfg["handlers"].values())
 
 

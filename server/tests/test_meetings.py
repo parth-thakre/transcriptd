@@ -91,6 +91,12 @@ def test_meeting_lifecycle_stream_and_upload(client):
     client.patch(f"/v1/meetings/{mid}", json={"notes": "hello"})
     assert client.get(f"/v1/meetings/{mid}").json()["notes"] == "hello"
     assert client.delete(f"/v1/meetings/{mid}").status_code == 204
+    from sqlmodel import select
+
+    from transcriptd.db import MeetingSegment
+
+    with client.app.state.db.session() as s:
+        assert s.exec(select(MeetingSegment).where(MeetingSegment.meeting_id == mid)).all() == []
 
 
 def test_meeting_uploads_and_the_processing_queue_are_bounded(client):
