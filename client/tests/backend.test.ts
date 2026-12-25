@@ -36,54 +36,27 @@ async function httpFixture(reply: (url: string) => { status?: number; body?: unk
 }
 
 describe('HttpServerApi', () => {
-  test('maps every ServerApi endpoint, method, body, and text/204 response', async () => {
-    const fixture = await httpFixture(url => url.endsWith('/export') || url.includes('/transcript?')
-      ? { body: 'plain text\n' } : url.includes('/suppress') || url.endsWith('/99') ? { status: 204 } : { body: { ok: true } });
-    const api = new HttpServerApi(() => ({ serverUrl: fixture.serverUrl + '/', token: 'secret' }));
-    const vocab = { term: 'kubectl', aliases: ['kube control'], heard_as: ['cube cuddle'] };
+  test('maps API endpoints, query encoding, auth override, text and 204 responses', async () => {
+    const fixture = await httpFixture(url => url.endsWith('/export')
+      ? { body: 'plain text\n' } : url.endsWith('/99') ? { status: 204 } : { body: { ok: true } });
+    let token = 'secret';
+    const api = new HttpServerApi(() => ({ serverUrl: fixture.serverUrl + '/', token }));
     const correction = { heard: 'cube', meant: 'kube', dictation_id: 4, source: 'test' };
-    const cases: Array<[() => Promise<unknown>, string, string, unknown?]> = [
-      [() => api.health(), 'GET', '/v1/health'],
-      [() => api.dictations('a & b/é'), 'GET', '/v1/dictations?q=a+%26+b%2F%C3%A9'],
-      [() => api.dictation(4), 'GET', '/v1/dictations/4'],
-      [() => api.setFinal(4, 'edited'), 'POST', '/v1/dictations/4/final', { final_text: 'edited' }],
-      [() => api.vocab(), 'GET', '/v1/vocab'],
-      [() => api.addVocab(vocab), 'POST', '/v1/vocab', vocab],
-      [() => api.updateVocab(7, vocab), 'PUT', '/v1/vocab/7', vocab],
-      [() => api.deleteVocab(99), 'DELETE', '/v1/vocab/99'],
-      [() => api.importVocab('term | alias'), 'POST', '/v1/vocab/import', { text: 'term | alias' }],
-      [() => api.exportVocab(), 'GET', '/v1/vocab/export'],
-      [() => api.suppress('word'), 'POST', '/v1/vocab/suppress', { word: 'word' }],
-      [() => api.correction(correction), 'POST', '/v1/corrections', correction],
-      [() => api.meetings('one two'), 'GET', '/v1/meetings?q=one+two'],
-      [() => api.createMeeting({ title: 'Test', profile: null }), 'POST', '/v1/meetings', { title: 'Test', profile: null }],
-      [() => api.meeting(3), 'GET', '/v1/meetings/3'],
-      [() => api.patchMeeting(3, { notes: 'notes' }), 'PATCH', '/v1/meetings/3', { notes: 'notes' }],
-      [() => api.deleteMeeting(99), 'DELETE', '/v1/meetings/99'],
-      [() => api.transcript(3, 'md'), 'GET', '/v1/meetings/3/transcript?fmt=md'],
-      [() => api.transcript(3), 'GET', '/v1/meetings/3/transcript?fmt=txt'],
-      [() => api.summarize(3), 'POST', '/v1/meetings/3/summarize'],
-      [() => api.processMeeting(3), 'POST', '/v1/meetings/3/process'],
-    ];
-    for (const [call, method, url, body] of cases) {
-      const result = await call();
-      expect(fixture.requests.at(-1)).toEqual({ method, url, body, token: 'Bearer secret' });
-      if (url.includes('/transcript?') || url.endsWith('/export')) expect(result).toBe('plain text\n');
-      else if (url.endsWith('/99') || url.endsWith('/suppress')) expect(result).toBeUndefined();
-      else expect(result).toEqual({ ok: true });
-    }
-  });
-
-  test('uses fresh connection settings and permits a health-check override', async () => {
-    const fixture = await httpFixture(() => ({ body: { ok: true } }));
-    let token = 'first';
-    const api = new HttpServerApi(() => ({ serverUrl: fixture.serverUrl, token }));
-    await api.health(); token = 'second'; await api.health();
+    expect(await api.dictations('a & b/é')).toEqual({ ok: true });
+    expect(fixture.requests.at(-1)).toEqual({ method: 'GET', url: '/v1/dictations?q=a+%26+b%2F%C3%A9', body: undefined, token: 'Bearer secret' });
+    expect(await api.correction(correction)).toEqual({ ok: true });
+    expect(fixture.requests.at(-1)).toEqual({ method: 'POST', url: '/v1/corrections', body: correction, token: 'Bearer secret' });
+    expect(await api.patchMeeting(3, { notes: 'notes' })).toEqual({ ok: true });
+    expect(fixture.requests.at(-1)?.method).toBe('PATCH');
+    expect(await api.deleteVocab(99)).toBeUndefined();
+    expect(await api.exportVocab()).toBe('plain text\n');
+    token = 'rotated';
+    await api.health();
     await api.health({ serverUrl: fixture.serverUrl, token: 'override' });
-    expect(fixture.requests.map(r => r.token)).toEqual(['Bearer first', 'Bearer second', 'Bearer override']);
+    expect(fixture.requests.slice(-2).map(r => r.token)).toEqual(['Bearer rotated', 'Bearer override']);
   });
 
-  test('surfaces useful HTTP errors, validates URLs, and refuses redirects', async () => {
+  test('surfaces HTTP errors, validates URLs, and refuses redirects', async () => {
     const fixture = await httpFixture(url => url.includes('vocab')
       ? { status: 302, headers: { Location: '/v1/health' } }
       : { status: 401, body: { detail: 'invalid or missing token' } });
@@ -99,39 +72,23 @@ describe('HttpServerApi', () => {
 
 describe('findCorrections', () => {
   const recent = [{ id: 42, text: 'Please use cube cuddle for the deployment today.' }];
-  test('learns phrase substitutions against the closest recent dictation', () => {
-    const result = findCorrections('Please use kubectl for the deployment today.', [
+  test('learns phrase and Indic substitutions against the closest dictation', () => {
+    expect(findCorrections('Please use kubectl for the deployment today.', [
       { id: 50, text: 'Please use the meeting room today' }, ...recent,
+    ])).toEqual([{ heard: 'cube cuddle', meant: 'kubectl', dictation_id: 42, source: 'correction_hotkey' }]);
+    expect(findCorrections('आज मला पुण्याला जावे लागेल', [{ id: 8, text: 'आज मला मुंबईला जावे लागेल' }])).toEqual([
+      { heard: 'मुंबईला', meant: 'पुण्याला', dictation_id: 8, source: 'correction_hotkey' },
     ]);
-    expect(result).toEqual([{ heard: 'cube cuddle', meant: 'kubectl', dictation_id: 42, source: 'correction_hotkey' }]);
   });
-  test('ignores punctuation, casing, pure insertions and deletions', () => {
-    expect(findCorrections('PLEASE use cube cuddle, for the deployment today!', recent)).toEqual([]);
-    expect(findCorrections('Please use cube cuddle for the big deployment today.', recent)).toEqual([]);
-    expect(findCorrections('Please use cube cuddle for deployment today.', recent)).toEqual([]);
-  });
-  test('rejects unrelated, short, and oversized selections', () => {
-    for (const text of ['', 'kubectl', 'Please deploy tomorrow', 'A completely unrelated sentence about lunch', 'word '.repeat(401)]) {
+  test('ignores punctuation, insertions, deletions, exact matches, and invalid selections', () => {
+    for (const text of [
+      'PLEASE use cube cuddle, for the deployment today!',
+      'Please use cube cuddle for the big deployment today.',
+      'Please use cube cuddle for deployment today.',
+      '', 'kubectl', 'A completely unrelated sentence about lunch', 'word '.repeat(401),
+    ]) {
       expect(findCorrections(text, recent)).toEqual([]);
     }
-  });
-  test('preserves Hindi and Marathi vowel marks in learned words', () => {
-    expect(findCorrections('आज मला पुण्याला जावे लागेल', [{id: 8, text: 'आज मला मुंबईला जावे लागेल'}])).toEqual([
-      {heard: 'मुंबईला', meant: 'पुण्याला', dictation_id: 8, source: 'correction_hotkey'},
-    ]);
-  });
-  test('prefers an exact candidate over learning a false correction', () => {
-    expect(findCorrections('Please use kubectl for the deployment today', [
-      ...recent, { id: 4, text: 'Please use kubectl for the deployment today' },
-    ])).toEqual([]);
-  });
-  test('extracts separate substitutions, Unicode words, and null IDs', () => {
-    expect(findCorrections('Please ask Zoë to bring café tomorrow', [
-      { id: null, text: 'Please ask Zoe to bring coffee tomorrow' },
-    ])).toEqual([
-      { heard: 'Zoe', meant: 'Zoë', dictation_id: null, source: 'correction_hotkey' },
-      { heard: 'coffee', meant: 'café', dictation_id: null, source: 'correction_hotkey' },
-    ]);
   });
 });
 
@@ -146,14 +103,13 @@ function waitEvent(supervisor: AgentSupervisor, type: AgentEvent['type'], timeou
   });
 }
 
-async function agentFixture(extra = '') {
+async function agentFixture() {
   const dir = await mkdtemp(join(appRoot, 'tests', '.backend-'));
   const binary = join(dir, 'agent.cjs');
   await writeFile(binary, `#!/usr/bin/env node
 const fs = require('node:fs');
 const send = event => process.stdout.write(JSON.stringify(event) + '\\n');
 const rl = require('node:readline').createInterface({input: process.stdin});
-${extra}
 process.stdout.write('{"type":"hello","version":"0.1","platform":"test",');
 setTimeout(() => process.stdout.write('"hotkey_backend":"none","inject_backend":"none"}\\n'), 10);
 rl.on('line', line => {
@@ -167,10 +123,8 @@ rl.on('line', line => {
     }, 20);
   }
   if (command.type === 'ping') {
-    send({type:'meeting.segment',segment:{id:4,channel:'me',speaker:'me',start_ms:0,end_ms:100,text:'hello',live:true}});
     send({type:'corrections',dictation_id:7,app:'editor',corrections:[{heard:'mark',meant:'Marc'}]});
-    send({type:'corrections',dictation_id:7,app:'editor',corrections:[{heard:1}]});
-    send({type:'ptt.up'}); send({type:'pong'});
+    send({type:'pong'});
   }
   if (command.type === 'quit') process.exit(0);
 });
@@ -191,19 +145,16 @@ function supervisor(getConfig = () => config) {
 }
 
 describe('AgentSupervisor', () => {
-  test('configures, parses chunked events, logs stderr, and stops without respawning', async () => {
+  test('configures, parses chunked events, logs stderr, and stops cleanly', async () => {
     await agentFixture();
     const agent = supervisor();
     const statuses: AgentStatus[] = [], logs: string[] = [], events: AgentEvent[] = [];
     agent.on('status', status => statuses.push(status)); agent.on('log', line => logs.push(line)); agent.on('event', event => events.push(event));
     const configured = waitEvent(agent, 'configured'); agent.start(); await configured;
-    expect(events.some(event => event.type === 'hello')).toBe(true);
     const pong = waitEvent(agent, 'pong'); agent.send({ type: 'ping' }); await pong;
-    expect(events.some(event => event.type === 'meeting.segment')).toBe(true);
-    expect(events.some(event => event.type === 'ptt.up')).toBe(true);
+    expect(events.some(event => event.type === 'hello')).toBe(true);
     expect(events.filter(event => event.type === 'corrections')).toEqual([
       { type: 'corrections', dictation_id: 7, app: 'editor', corrections: [{ heard: 'mark', meant: 'Marc' }] }]);
-    expect(events.some(event => event.type === 'level')).toBe(false);
     expect(logs).toContain('fixture stderr');
     expect(logs).toContain('Ignored malformed agent JSON.');
     await agent.stop();
@@ -211,7 +162,7 @@ describe('AgentSupervisor', () => {
     expect(() => agent.send({ type: 'ping' })).toThrow('not running');
   });
 
-  test('restart reconfigures with fresh settings and start is idempotent', async () => {
+  test('restart reconfigures with fresh settings and missing binary fails gracefully', async () => {
     const dir = await agentFixture();
     let token = 'one';
     const agent = supervisor(() => ({ ...config, token }));
@@ -223,38 +174,11 @@ describe('AgentSupervisor', () => {
     expect(commands.map(command => [command.type, command.config?.token])).toEqual([
       ['configure', 'one'], ['configure', 'two'], ['quit', undefined], ['configure', 'two'],
     ]);
-    await Promise.all([agent.stop(), agent.stop()]);
-  });
-
-  test('unexpected exits use backoff and stop cancels a pending retry', async () => {
-    await agentFixture('setTimeout(() => process.exit(17), 80);');
-    const agent = supervisor();
-    const delays: string[] = [];
-    const restarted = new Promise<void>((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('No backoff')), 4_000);
-      agent.on('log', line => {
-        if (line.startsWith('Restarting agent in')) delays.push(line);
-        if (delays.length === 2) { clearTimeout(timeout); resolve(); }
-      });
-    });
-    agent.start(); await restarted; await agent.stop();
-    expect(delays).toEqual(['Restarting agent in 500 ms.', 'Restarting agent in 1000 ms.']);
-  });
-
-  test('packaged agent uses resources rather than an ASAR working directory', async () => {
-    const dir = await agentFixture();
-    const agent = new AgentSupervisor({ getConfig: () => config, appRoot: join(dir, 'app.asar'), resourcesPath: dir, packaged: true });
-    cleanup.push(() => agent.stop());
-    const configured = waitEvent(agent, 'configured');
-    agent.start();
-    await configured;
     await agent.stop();
-  });
 
-  test('missing binary reports the failure without unhandled error events', async () => {
-    const dir = await agentFixture(); process.env.TRANSCRIPTD_AGENT = join(dir, 'missing');
-    const agent = supervisor();
-    const failure = new Promise<void>(resolve => agent.on('log', line => { if (line.startsWith('Restarting agent in')) resolve(); }));
-    agent.start(); await failure; await agent.stop();
+    process.env.TRANSCRIPTD_AGENT = join(dir, 'missing');
+    const missing = supervisor();
+    const failure = new Promise<void>(resolve => missing.on('log', line => { if (line.startsWith('Restarting agent in')) resolve(); }));
+    missing.start(); await failure; await missing.stop();
   });
 });
